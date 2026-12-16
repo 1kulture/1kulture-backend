@@ -17,6 +17,8 @@ type EventService interface {
 	Update(ctx context.Context, actorID, eventID uuid.UUID, req *requests.EventUpdateRequest) (*responses.EventResponse, error)
 	Delete(ctx context.Context, actorID, eventID uuid.UUID) error
 	List(ctx context.Context, filter repoInterfaces.EventListFilter, viewerID *uuid.UUID) ([]responses.EventSummaryResponse, int64, error)
+	ListMyEvents(ctx context.Context, actorID uuid.UUID, status string, page, perPage int) ([]responses.EventSummaryResponse, int64, error)
+	ListSavedEvents(ctx context.Context, userID uuid.UUID, page, perPage int) ([]responses.EventSummaryResponse, int64, error)
 
 	// ---------- Lifecycle ----------
 	Publish(ctx context.Context, actorID, eventID uuid.UUID) (*responses.EventResponse, error)

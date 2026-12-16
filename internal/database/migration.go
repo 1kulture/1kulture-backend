@@ -78,6 +78,14 @@ func AutoMigrate(db *gorm.DB) error {
 		// Phase 2B — Interests & Categories
 		&models.EventCategory{},
 		&models.UserInterest{},
+
+		// Phase 2C — Support, Event Feedback & Host Wallet
+		&models.EventInquiry{},
+		&models.EventReport{},
+		&models.SupportTicket{},
+		&models.OrganizerBankAccount{},
+		&models.WalletPin{},
+		&models.WithdrawalRequest{},
 	}
 
 	// Perform migration

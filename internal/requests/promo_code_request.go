@@ -3,7 +3,7 @@ package requests
 import "time"
 
 type PromoCodeCreateRequest struct {
-	Code string `json:"code" validate:"required,min=3,max=50,uppercase,alphanumeric"`
+	Code string `json:"code" validate:"required,min=3,max=50,alphanumeric"`
 	Type string `json:"type" validate:"required,oneof=percentage fixed"`
 
 	// For percentage: value in bps (500 = 5%). For fixed: value in minor units.
@@ -32,7 +32,8 @@ type PromoCodeUpdateRequest struct {
 }
 
 type ValidatePromoRequest struct {
-	EventID       string `json:"event_id" validate:"required,uuid"`
-	PromoCode     string `json:"promo_code" validate:"required,min=3,max=50"`
-	SubtotalMinor int64  `json:"subtotal_minor" validate:"required,min=0"`
+	EventID       string   `json:"event_id" validate:"required,uuid"`
+	PromoCode     string   `json:"promo_code" validate:"required,min=3,max=50"`
+	SubtotalMinor *int64   `json:"subtotal_minor" validate:"required,min=0"`
+	TicketTypeIDs []string `json:"ticket_type_ids,omitempty" validate:"omitempty,max=20,dive,uuid"`
 }

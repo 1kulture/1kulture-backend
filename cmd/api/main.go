@@ -29,7 +29,7 @@ import (
 
 // @title 1Kulture API
 // @version 1.0
-// @description Enterprise Event Management System API with multi-tenant SaaS architecture
+// @description Event Discovery, Ticketing & Host Operations API organized sequentially by Figma Web & Mobile screens so frontend engineers know exact screen call order.
 // @termsOfService https://1kulture.com/terms
 
 // @contact.name API Support
@@ -46,6 +46,48 @@ import (
 // @in header
 // @name Authorization
 // @description Type "Bearer" followed by a space and JWT token.
+
+// @tag.name 01 · Onboarding & Auth
+// @tag.description Screen flow: Splash -> Select Role -> Sign Up -> Verify Email OTP -> Sign In -> Pick Event Interests -> Reset Password.
+
+// @tag.name 02 · Discover & Filter
+// @tag.description Screen flow: Guest Home / Discover (browse public published events, search, location filter, date/price/event_type filters, featured & personalized feeds, currencies).
+
+// @tag.name 03 · Event Details & Saved
+// @tag.description Screen flow: Event Detail page (load event & visible ticket tiers, share counter, save/follow event, Saved Events screen, follow organizer, special inquiries).
+
+// @tag.name 04 · Ticket Checkout & Payment
+// @tag.description Screen flow: Bookings Checkout -> Promo Preview -> Create Order -> Initialize Paystack Payment -> Verify Payment (Processing -> Order Confirmed) -> Cancel Pending Order.
+
+// @tag.name 05 · My Tickets & Support
+// @tag.description Screen flow: Tickets (Upcoming/Past, Physical/Online) -> Ticket QR Pass -> Transfer Ticket -> Request Refund -> Report Event -> Customer Support.
+
+// @tag.name 06 · Host Onboarding & Dashboard
+// @tag.description Screen flow: Switch Role (event_manager) -> Submit KYC -> Check KYC Status -> Host Dashboard Summary -> Host Events List -> Currency Requests.
+
+// @tag.name 07 · Host Event Setup & Lifecycle
+// @tag.description Screen flow: C01 Create Event (in_person/virtual/hybrid) -> Edit Event -> Add Occurrences/Sessions -> Add Co-Organizers & Gate Staff -> Publish / Unpublish / Postpone / Cancel.
+
+// @tag.name 08 · Host Ticket Tiers & Promo Codes
+// @tag.description Screen flow: Configure Free or Paid Ticket Tiers (price_minor=0 allowed, capacity, sales window) -> Create & Manage Promo Codes.
+
+// @tag.name 09 · Host Orders & Guest List
+// @tag.description Screen flow: View Event Orders -> View & Search Guest List -> Review & Decide Refunds -> Inspect Event Followers & Special Inquiries.
+
+// @tag.name 10 · Host Gate Scanner & Check-In
+// @tag.description Screen flow: Gate Scanner QR Check-In -> Manual Ticket Code Check-In -> Check-In Log -> Live Attendance Stats.
+
+// @tag.name 11 · Host Wallet & Payouts
+// @tag.description Screen flow: Wallet & Ledger Balance -> Bank Accounts (Add/List/Remove) -> Set/Change 4-digit PIN -> Request Withdrawal -> Confirmation Receipt.
+
+// @tag.name 12 · Notifications & User Profile
+// @tag.description Screen flow: Notifications Inbox -> Unread Count -> Mark Read -> User Profile & Change Password.
+
+// @tag.name 13 · Brand Partnerships & Affiliates
+// @tag.description Screen flow: Brand Profile -> Discover Sponsorable Events -> Send/Accept Partnership Requests -> Track Metrics -> Affiliate Promo Codes.
+
+// @tag.name 14 · Admin Configuration
+// @tag.description Admin back-office: Platform Settings, Currencies, Currency Approvals, Commission Tiers/Overrides, Refund & Ledger Oversight.
 
 var (
 	Version   = "1.0.0"

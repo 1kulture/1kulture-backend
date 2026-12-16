@@ -2,11 +2,15 @@ package validator
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -16,6 +20,7 @@ import (
 
 var (
 	Validate   *validator.Validate
+	initMu     sync.Mutex
 	emailRegex = regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$`)
 	phoneRegex = regexp.MustCompile(`^\+?[0-9\s\-\(\)]{10,20}$`)
 )
@@ -42,7 +47,11 @@ func (ve ValidationErrors) Error() string {
 }
 
 func Init() {
-	Validate = validator.New()
+	initMu.Lock()
+	defer initMu.Unlock()
+
+	v := validator.New()
+	Validate = v
 
 	// Register custom validators
 	registerCustomValidators()
@@ -55,6 +64,12 @@ func Init() {
 		}
 		return name
 	})
+}
+
+func ensureInit() {
+	if Validate == nil {
+		Init()
+	}
 }
 
 func registerCustomValidators() {
@@ -185,51 +200,144 @@ func validateAlphanumeric(fl validator.FieldLevel) bool {
 
 // Struct validates a struct and returns validation errors
 func Struct(s interface{}) ValidationErrors {
+	ensureInit()
 	err := Validate.Struct(s)
-	if err == nil {
-		return nil
-	}
-
-	var errors ValidationErrors
-	if validationErrors, ok := err.(validator.ValidationErrors); ok {
-		for _, e := range validationErrors {
-			errors = append(errors, ValidationError{
-				Field:   e.Field(),
-				Message: getValidationMessage(e),
-				Tag:     e.Tag(),
-				Value:   e.Value(),
-				Param:   e.Param(),
-			})
-		}
-	}
-	return errors
+	return toValidationErrors(err)
 }
 
 // StructCtx validates a struct with context
 func StructCtx(ctx context.Context, s interface{}) ValidationErrors {
+	ensureInit()
 	err := Validate.StructCtx(ctx, s)
+	return toValidationErrors(err)
+}
+
+func toValidationErrors(err error) ValidationErrors {
 	if err == nil {
 		return nil
 	}
 
-	var errors ValidationErrors
+	var errs ValidationErrors
 	if validationErrors, ok := err.(validator.ValidationErrors); ok {
 		for _, e := range validationErrors {
-			errors = append(errors, ValidationError{
-				Field:   e.Field(),
-				Message: getValidationMessage(e),
+			fieldPath := formatFieldPath(e)
+			errs = append(errs, ValidationError{
+				Field:   fieldPath,
+				Message: getValidationMessage(e, fieldPath),
 				Tag:     e.Tag(),
 				Value:   e.Value(),
 				Param:   e.Param(),
 			})
 		}
 	}
-	return errors
+	return errs
 }
 
-func getValidationMessage(e validator.FieldError) string {
-	field := e.Field()
+func formatFieldPath(e validator.FieldError) string {
+	ns := e.Namespace()
+	if idx := strings.Index(ns, "."); idx >= 0 && idx+1 < len(ns) {
+		return ns[idx+1:]
+	}
+	return e.Field()
+}
+
+// TranslateBindError turns Gin/JSON binding failures into frontend-friendly ValidationErrors.
+func TranslateBindError(err error) ValidationErrors {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, io.EOF) {
+		return ValidationErrors{{
+			Field:   "body",
+			Message: "Request body is required and must be valid JSON",
+			Tag:     "required",
+		}}
+	}
+
+	var syntaxErr *json.SyntaxError
+	if errors.As(err, &syntaxErr) {
+		return ValidationErrors{{
+			Field:   "body",
+			Message: fmt.Sprintf("Malformed JSON syntax near byte %d; check quotes, commas, and braces", syntaxErr.Offset),
+			Tag:     "json",
+		}}
+	}
+
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) {
+		field := strings.TrimSpace(typeErr.Field)
+		if field == "" {
+			field = "body"
+		}
+		return ValidationErrors{{
+			Field:   field,
+			Message: fmt.Sprintf("%s must be %s (received %s)", field, describeExpectedJSONType(typeErr.Type), typeErr.Value),
+			Tag:     "type",
+		}}
+	}
+
+	var timeErr *time.ParseError
+	if errors.As(err, &timeErr) {
+		return ValidationErrors{{
+			Field:   "datetime",
+			Message: fmt.Sprintf("Invalid date/time %q; expected ISO-8601 / RFC3339 format such as 2026-12-20T18:00:00Z", timeErr.Value),
+			Tag:     "datetime",
+		}}
+	}
+
+	return ValidationErrors{{
+		Field:   "body",
+		Message: "Invalid request payload; verify JSON formatting, field names, and value types",
+		Tag:     "invalid_json",
+	}}
+}
+
+func describeExpectedJSONType(t reflect.Type) string {
+	if t == nil {
+		return "a valid JSON value"
+	}
+	for t.Kind() == reflect.Ptr {
+		t = t.Elem()
+	}
+	if t == reflect.TypeOf(time.Time{}) {
+		return "an ISO-8601 / RFC3339 timestamp string (e.g. 2026-12-20T18:00:00Z)"
+	}
+	if t == reflect.TypeOf(uuid.UUID{}) {
+		return "a valid UUID string (e.g. 550e8400-e29b-41d4-a716-446655440000)"
+	}
+	switch t.Kind() {
+	case reflect.String:
+		return "a string"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "a whole number (integer)"
+	case reflect.Float32, reflect.Float64:
+		return "a number"
+	case reflect.Bool:
+		return "a boolean (true or false)"
+	case reflect.Slice, reflect.Array:
+		return "a JSON array"
+	case reflect.Struct, reflect.Map:
+		return "a JSON object"
+	default:
+		return "a valid value"
+	}
+}
+
+func isNumericKind(k reflect.Kind) bool {
+	switch k {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return true
+	default:
+		return false
+	}
+}
+
+func getValidationMessage(e validator.FieldError, field string) string {
 	param := e.Param()
+	kind := e.Kind()
 
 	switch e.Tag() {
 	case "required":
@@ -243,26 +351,52 @@ func getValidationMessage(e validator.FieldError) string {
 	case "required_without":
 		return fmt.Sprintf("%s is required when %s is not present", field, param)
 	case "email":
-		return fmt.Sprintf("%s must be a valid email address", field)
+		return fmt.Sprintf("%s must be a valid email address (e.g. name@example.com)", field)
 	case "min":
+		if kind == reflect.Slice || kind == reflect.Array || kind == reflect.Map {
+			return fmt.Sprintf("%s must contain at least %s item(s)", field, param)
+		}
+		if isNumericKind(kind) {
+			return fmt.Sprintf("%s must be at least %s", field, param)
+		}
 		return fmt.Sprintf("%s must be at least %s characters long", field, param)
 	case "max":
+		if kind == reflect.Slice || kind == reflect.Array || kind == reflect.Map {
+			return fmt.Sprintf("%s must contain at most %s item(s)", field, param)
+		}
+		if isNumericKind(kind) {
+			return fmt.Sprintf("%s must be at most %s", field, param)
+		}
 		return fmt.Sprintf("%s must be at most %s characters long", field, param)
 	case "len":
+		if kind == reflect.Slice || kind == reflect.Array || kind == reflect.Map {
+			return fmt.Sprintf("%s must contain exactly %s item(s)", field, param)
+		}
+		if isNumericKind(kind) {
+			return fmt.Sprintf("%s must equal %s", field, param)
+		}
 		return fmt.Sprintf("%s must be exactly %s characters long", field, param)
 	case "oneof":
-		return fmt.Sprintf("%s must be one of: %s", field, param)
+		choices := strings.Join(strings.Fields(param), ", ")
+		return fmt.Sprintf("%s must be one of: %s", field, choices)
 	case "uuid":
-		return fmt.Sprintf("%s must be a valid UUID", field)
+		return fmt.Sprintf("%s must be a valid UUID (e.g. 550e8400-e29b-41d4-a716-446655440000)", field)
 	case "uuid4":
 		return fmt.Sprintf("%s must be a valid UUID v4", field)
-	case "url":
-		return fmt.Sprintf("%s must be a valid URL", field)
+	case "url", "valid_url":
+		return fmt.Sprintf("%s must be a valid URL starting with http:// or https://", field)
 	case "numeric":
-		return fmt.Sprintf("%s must contain only numbers", field)
+		return fmt.Sprintf("%s must contain only digits (0-9)", field)
 	case "alphanumeric":
-		return fmt.Sprintf("%s must contain only letters and numbers", field)
+		return fmt.Sprintf("%s must contain only letters and numbers (no spaces or symbols)", field)
+	case "uppercase":
+		return fmt.Sprintf("%s must be uppercase letters (e.g. NGN, USD)", field)
+	case "lowercase":
+		return fmt.Sprintf("%s must be lowercase letters", field)
 	case "eq":
+		if field == "accept_terms" && param == "true" {
+			return "accept_terms must be set to true to accept the terms and conditions"
+		}
 		return fmt.Sprintf("%s must be equal to %s", field, param)
 	case "ne":
 		return fmt.Sprintf("%s must not be equal to %s", field, param)
@@ -275,26 +409,39 @@ func getValidationMessage(e validator.FieldError) string {
 	case "lte":
 		return fmt.Sprintf("%s must be less than or equal to %s", field, param)
 	case "nefield":
-		return fmt.Sprintf("%s must not be equal to %s", field, param)
+		return fmt.Sprintf("%s must be different from %s", field, camelToSnake(param))
 	case "eqfield":
-		return fmt.Sprintf("%s must be equal to %s", field, param)
+		return fmt.Sprintf("%s must match %s", field, camelToSnake(param))
 	case "jwt":
 		return fmt.Sprintf("%s must be a valid JWT token", field)
 	case "password_strength":
-		return fmt.Sprintf("%s must be at least 8 characters and contain uppercase, lowercase, number, and special character", field)
+		return fmt.Sprintf("%s must be at least 8 characters and include uppercase, lowercase, number, and special character", field)
 	case "no_spaces":
 		return fmt.Sprintf("%s must not contain spaces", field)
+	case "not_empty":
+		return fmt.Sprintf("%s cannot be blank", field)
 	case "valid_name":
 		return fmt.Sprintf("%s can only contain letters, spaces, hyphens, and apostrophes", field)
 	case "phone":
-		return fmt.Sprintf("%s must be a valid phone number", field)
+		return fmt.Sprintf("%s must be a valid phone number (e.g. +2348012345678)", field)
 	case "future_date":
-		return fmt.Sprintf("%s must be a future date", field)
+		return fmt.Sprintf("%s must be a future date/time", field)
 	case "past_date":
-		return fmt.Sprintf("%s must be a past date", field)
+		return fmt.Sprintf("%s must be a past date/time", field)
 	default:
-		return fmt.Sprintf("%s failed validation for %s", field, e.Tag())
+		return fmt.Sprintf("%s failed %s validation", field, e.Tag())
 	}
+}
+
+func camelToSnake(s string) string {
+	var out strings.Builder
+	for i, r := range s {
+		if i > 0 && unicode.IsUpper(r) {
+			out.WriteByte('_')
+		}
+		out.WriteRune(unicode.ToLower(r))
+	}
+	return out.String()
 }
 
 // ValidateEmail checks if email is valid

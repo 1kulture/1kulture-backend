@@ -61,6 +61,13 @@ func (s *promoCodeService) Create(ctx context.Context, actorID, eventID uuid.UUI
 		return nil, fmt.Errorf("forbidden")
 	}
 
+	if req.Type == string(models.PromoTypePercentage) && req.ValueMinor > 10000 {
+		return nil, fmt.Errorf("percentage discount cannot exceed 10000 basis points (100%%)")
+	}
+	if req.ValidFrom != nil && req.ValidTo != nil && !req.ValidTo.After(*req.ValidFrom) {
+		return nil, fmt.Errorf("valid_to must be after valid_from")
+	}
+
 	code := strings.ToUpper(strings.TrimSpace(req.Code))
 	existing, _ := s.promoRepo.FindByCode(ctx, code)
 	if existing != nil {
@@ -152,6 +159,9 @@ func (s *promoCodeService) Update(ctx context.Context, actorID, eventID, promoID
 	if req.ValidTo != nil {
 		pc.ValidTo = req.ValidTo
 	}
+	if pc.ValidFrom != nil && pc.ValidTo != nil && !pc.ValidTo.After(*pc.ValidFrom) {
+		return nil, fmt.Errorf("valid_to must be after valid_from")
+	}
 	if req.MinOrderMinor != nil {
 		pc.MinOrderMinor = *req.MinOrderMinor
 	}
@@ -175,6 +185,13 @@ func (s *promoCodeService) Delete(ctx context.Context, actorID, eventID, promoID
 	}
 	if !s.canManage(ctx, event, actorID) {
 		return fmt.Errorf("forbidden")
+	}
+	pc, err := s.promoRepo.FindByID(ctx, promoID)
+	if err != nil {
+		return err
+	}
+	if pc == nil || pc.EventID == nil || *pc.EventID != eventID {
+		return fmt.Errorf("promo code not found")
 	}
 	if err := s.promoRepo.Delete(ctx, promoID); err != nil {
 		return err
@@ -204,12 +221,21 @@ func (s *promoCodeService) Validate(ctx context.Context, userID uuid.UUID, req *
 	if !pc.IsValid(now) {
 		return nil, fmt.Errorf("promo code is not active")
 	}
-	if pc.MinOrderMinor > 0 && req.SubtotalMinor < pc.MinOrderMinor {
-		return nil, fmt.Errorf("order subtotal does not meet the minimum for this promo code")
+
+	subtotal := int64(0)
+	if req.SubtotalMinor != nil {
+		subtotal = *req.SubtotalMinor
 	}
 
-	// Per-user limit
-	if pc.PerUserLimit > 0 {
+	if pc.MinOrderMinor > 0 && subtotal < pc.MinOrderMinor {
+		return nil, fmt.Errorf("order subtotal does not meet the minimum for this promo code")
+	}
+	if len(req.TicketTypeIDs) > 0 && !promoAppliesToTicketTypes(pc, req.TicketTypeIDs) {
+		return nil, fmt.Errorf("promo code is not applicable to the selected ticket type(s)")
+	}
+
+	// Per-user limit (enforced when user is authenticated)
+	if pc.PerUserLimit > 0 && userID != uuid.Nil {
 		count, err := s.promoRepo.CountUserRedemptions(ctx, pc.ID, userID)
 		if err != nil {
 			return nil, err
@@ -219,17 +245,37 @@ func (s *promoCodeService) Validate(ctx context.Context, userID uuid.UUID, req *
 		}
 	}
 
-	discount := calculateDiscount(pc, req.SubtotalMinor)
-	if discount > req.SubtotalMinor {
-		discount = req.SubtotalMinor
+	discount := calculateDiscount(pc, subtotal)
+	if discount > subtotal {
+		discount = subtotal
 	}
 
 	return &responses.PromoValidationResponse{
 		Code:             pc.Code,
 		DiscountMinor:    discount,
-		NewSubtotalMinor: req.SubtotalMinor - discount,
+		NewSubtotalMinor: subtotal - discount,
 		Message:          "Promo code applied",
 	}, nil
+}
+
+func promoAppliesToTicketTypes(pc *models.PromoCode, ticketTypeIDs []string) bool {
+	if pc == nil || len(pc.ApplicableTicketTypeIDs) == 0 || string(pc.ApplicableTicketTypeIDs) == "null" {
+		return true
+	}
+	var allowed []string
+	if err := jsonUnmarshal(pc.ApplicableTicketTypeIDs, &allowed); err != nil || len(allowed) == 0 {
+		return true
+	}
+	allowedSet := make(map[string]bool, len(allowed))
+	for _, id := range allowed {
+		allowedSet[strings.TrimSpace(id)] = true
+	}
+	for _, id := range ticketTypeIDs {
+		if allowedSet[strings.TrimSpace(id)] {
+			return true
+		}
+	}
+	return false
 }
 
 // calculateDiscount is shared with OrderService.

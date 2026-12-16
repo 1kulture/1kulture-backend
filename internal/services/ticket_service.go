@@ -64,8 +64,8 @@ func (s *ticketService) GetTicketByCode(ctx context.Context, viewerID uuid.UUID,
 	}, nil
 }
 
-func (s *ticketService) ListMyTickets(ctx context.Context, userID uuid.UUID, page, perPage int) ([]responses.TicketResponse, int64, error) {
-	list, total, err := s.ticketRepo.FindByUser(ctx, userID, page, perPage)
+func (s *ticketService) ListMyTickets(ctx context.Context, userID uuid.UUID, filter repoInterfaces.TicketFilter, page, perPage int) ([]responses.TicketResponse, int64, error) {
+	list, total, err := s.ticketRepo.FindByUserFiltered(ctx, userID, filter, page, perPage)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -76,7 +76,7 @@ func (s *ticketService) ListMyTickets(ctx context.Context, userID uuid.UUID, pag
 	return out, total, nil
 }
 
-func (s *ticketService) ListEventTickets(ctx context.Context, actorID, eventID uuid.UUID, page, perPage int) ([]responses.TicketResponse, int64, error) {
+func (s *ticketService) ListEventTickets(ctx context.Context, actorID, eventID uuid.UUID, filter repoInterfaces.TicketFilter, page, perPage int) ([]responses.TicketResponse, int64, error) {
 	event, err := s.eventRepo.FindByID(ctx, eventID)
 	if err != nil {
 		return nil, 0, err
@@ -90,7 +90,7 @@ func (s *ticketService) ListEventTickets(ctx context.Context, actorID, eventID u
 			return nil, 0, fmt.Errorf("forbidden")
 		}
 	}
-	list, total, err := s.ticketRepo.FindByEvent(ctx, eventID, page, perPage)
+	list, total, err := s.ticketRepo.FindByEventFiltered(ctx, eventID, filter, page, perPage)
 	if err != nil {
 		return nil, 0, err
 	}

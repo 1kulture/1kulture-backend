@@ -23,7 +23,7 @@ func NewAffiliateCodeController(s serviceInterfaces.AffiliateCodeService) *Affil
 // CreateAffiliateCode godoc
 // @Summary Create an affiliate code
 // @Description Organizer/co-organizer only. Creates a promo code tied to a partnership.
-// @Tags affiliate-codes
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -63,7 +63,7 @@ func (c *AffiliateCodeController) Create(ctx *gin.Context) {
 
 // ListAffiliateCodes godoc
 // @Summary List affiliate codes for a partnership
-// @Tags affiliate-codes
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth

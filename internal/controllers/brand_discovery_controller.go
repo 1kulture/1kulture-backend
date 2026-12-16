@@ -24,7 +24,7 @@ func NewBrandDiscoveryController(s serviceInterfaces.BrandDiscoveryService) *Bra
 // DiscoverEvents godoc
 // @Summary Discover events open for partnerships
 // @Description Brand-facing discovery with partnership-specific filters.
-// @Tags brand-discovery
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -75,7 +75,7 @@ func (c *BrandDiscoveryController) DiscoverEvents(ctx *gin.Context) {
 // RecommendedEvents godoc
 // @Summary Recommended events for the brand
 // @Description Uses brand's preferred categories.
-// @Tags brand-discovery
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -98,7 +98,7 @@ func (c *BrandDiscoveryController) Recommended(ctx *gin.Context) {
 // BrandDashboard godoc
 // @Summary Brand dashboard
 // @Description Active partnerships, pending requests, available events.
-// @Tags brand-discovery
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -118,7 +118,7 @@ func (c *BrandDiscoveryController) Dashboard(ctx *gin.Context) {
 
 // BrandEventDetail godoc
 // @Summary Get event detail (with partnership config) for a brand
-// @Tags brand-discovery
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth

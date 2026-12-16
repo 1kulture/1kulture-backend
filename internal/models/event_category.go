@@ -9,9 +9,9 @@ import (
 // Managed by admins, seeded on first run.
 type EventCategory struct {
 	BaseModel
-	Slug      string `gorm:"uniqueIndex;not null;size:50" json:"slug"`   // "concert", "tech-events"
-	Name      string `gorm:"not null;size:100" json:"name"`               // "Concerts"
-	Icon      string `gorm:"size:100" json:"icon"`                        // icon name/emoji for app
+	Slug      string `gorm:"uniqueIndex;not null;size:50" json:"slug"` // "concert", "tech-events"
+	Name      string `gorm:"not null;size:100" json:"name"`            // "Concerts"
+	Icon      string `gorm:"size:100" json:"icon"`                     // icon name/emoji for app
 	SortOrder int    `gorm:"default:0" json:"sort_order"`
 	IsActive  bool   `gorm:"default:true;index" json:"is_active"`
 }

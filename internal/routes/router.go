@@ -87,6 +87,14 @@ func SetupRouter(
 	categoryRepo := repositories.NewEventCategoryRepository(db)
 	interestRepo := repositories.NewUserInterestRepository(db)
 
+	// Phase 2C — Support, Event Feedback & Host Wallet
+	eventInquiryRepo := repositories.NewEventInquiryRepository(db)
+	eventReportRepo := repositories.NewEventReportRepository(db)
+	supportTicketRepo := repositories.NewSupportTicketRepository(db)
+	bankAccountRepo := repositories.NewBankAccountRepository(db)
+	walletPinRepo := repositories.NewWalletPinRepository(db)
+	withdrawalRepo := repositories.NewWithdrawalRepository(db)
+
 	// ==========================================================
 	// SERVICES
 	// ==========================================================
@@ -126,6 +134,7 @@ func SetupRouter(
 		orgFollowerRepo,
 		shareRepo,
 		currencyRepo,
+		ticketTypeRepo,
 		settingService,
 		auditLogRepo,
 	)
@@ -141,6 +150,7 @@ func SetupRouter(
 		ticketTypeRepo,
 		eventRepo,
 		coOrgRepo,
+		userRepo,
 		promoCodeRepo,
 		promoRedemptionRepo,
 		txnRepo,
@@ -207,6 +217,25 @@ func SetupRouter(
 	)
 
 	interestService := services.NewInterestService(categoryRepo, interestRepo, auditLogRepo)
+	engagementService := services.NewEngagementService(
+		eventInquiryRepo,
+		eventReportRepo,
+		supportTicketRepo,
+		eventRepo,
+		coOrgRepo,
+		orderRepo,
+		ticketRepo,
+		userRepo,
+		ledgerService,
+		auditLogRepo,
+	)
+	walletService := services.NewWalletService(
+		bankAccountRepo,
+		walletPinRepo,
+		withdrawalRepo,
+		ledgerService,
+		auditLogRepo,
+	)
 
 	// ==========================================================
 	// CONTROLLERS
@@ -242,6 +271,8 @@ func SetupRouter(
 	notificationController := controllers.NewNotificationController(notificationService)
 	brandDiscoveryController := controllers.NewBrandDiscoveryController(brandDiscoveryService)
 	interestController := controllers.NewInterestController(interestService)
+	engagementController := controllers.NewEngagementController(engagementService)
+	walletController := controllers.NewWalletController(walletService)
 
 	// ==========================================================
 	// ROUTES
@@ -285,6 +316,8 @@ func SetupRouter(
 		// Public events & optional-auth events
 		// ------------------------------------------------------
 		v1.GET("/events", middleware.OptionalAuthMiddleware(jwtManager), eventController.List)
+		v1.GET("/events/saved", middleware.AuthMiddleware(jwtManager), eventController.ListSaved)
+		v1.GET("/events/me", middleware.AuthMiddleware(jwtManager), eventController.ListMine)
 		v1.GET("/events/slug/:slug", middleware.OptionalAuthMiddleware(jwtManager), eventController.GetBySlug)
 		v1.GET("/events/:id", middleware.OptionalAuthMiddleware(jwtManager), eventController.GetByID)
 		v1.POST("/events/:id/share", middleware.OptionalAuthMiddleware(jwtManager), eventController.RecordShare)
@@ -298,9 +331,10 @@ func SetupRouter(
 		v1.POST("/webhooks/paystack", orderController.PaystackWebhook)
 
 		// ------------------------------------------------------
-		// Public ticket-types listing & transfer lookup
+		// Public ticket-types listing, promo validation & transfer lookup
 		// ------------------------------------------------------
-		v1.GET("/events/:id/ticket-types", ticketTypeController.List)
+		v1.GET("/events/:id/ticket-types", middleware.OptionalAuthMiddleware(jwtManager), ticketTypeController.List)
+		v1.POST("/promo-codes/validate", middleware.OptionalAuthMiddleware(jwtManager), promoCodeController.Validate)
 		v1.GET("/ticket-transfers/token/:token", ticketTransferController.GetByToken)
 
 		// ------------------------------------------------------
@@ -343,6 +377,8 @@ func SetupRouter(
 			// Orders
 			protectedRoutes.POST("/orders", orderController.Create)
 			protectedRoutes.POST("/orders/:id/pay", orderController.InitializePayment)
+			protectedRoutes.POST("/orders/:id/verify", orderController.VerifyPayment)
+			protectedRoutes.POST("/orders/:id/cancel", orderController.Cancel)
 			protectedRoutes.GET("/orders/me", orderController.ListMine)
 			protectedRoutes.GET("/orders/:id", orderController.Get)
 			protectedRoutes.GET("/events/:id/orders", orderController.ListEventOrders)
@@ -358,7 +394,6 @@ func SetupRouter(
 			protectedRoutes.GET("/events/:id/promo-codes", promoCodeController.List)
 			protectedRoutes.PUT("/events/:id/promo-codes/:promo_id", promoCodeController.Update)
 			protectedRoutes.DELETE("/events/:id/promo-codes/:promo_id", promoCodeController.Delete)
-			protectedRoutes.POST("/promo-codes/validate", promoCodeController.Validate)
 
 			// Refunds
 			protectedRoutes.POST("/orders/:id/refunds", refundController.Request)
@@ -383,6 +418,22 @@ func SetupRouter(
 			// Ledger
 			protectedRoutes.GET("/ledger/balance", ledgerController.MyBalance)
 			protectedRoutes.GET("/ledger/entries", ledgerController.ListMine)
+
+			// Host Dashboard & Wallet (bank accounts, PIN, withdrawals)
+			protectedRoutes.GET("/host/dashboard", engagementController.HostDashboard)
+			protectedRoutes.GET("/wallet", walletController.GetSummary)
+			protectedRoutes.GET("/wallet/bank-accounts", walletController.ListBankAccounts)
+			protectedRoutes.POST("/wallet/bank-accounts", walletController.AddBankAccount)
+			protectedRoutes.DELETE("/wallet/bank-accounts/:id", walletController.DeleteBankAccount)
+			protectedRoutes.POST("/wallet/pin", walletController.SetPin)
+			protectedRoutes.POST("/wallet/withdraw", walletController.Withdraw)
+			protectedRoutes.GET("/wallet/withdrawals", walletController.ListWithdrawals)
+			protectedRoutes.GET("/wallet/withdrawals/:id", walletController.GetWithdrawal)
+
+			// Customer Support
+			protectedRoutes.POST("/support/tickets", engagementController.CreateSupportTicket)
+			protectedRoutes.GET("/support/tickets/me", engagementController.ListMySupportTickets)
+			protectedRoutes.GET("/support/tickets/:id", engagementController.GetSupportTicket)
 
 			// ---------- PHASE 2A: Brand Partnerships ----------
 			// Brand profile
@@ -463,6 +514,9 @@ func SetupRouter(
 			eventAuth.POST("/:id/follow", eventController.FollowEvent)
 			eventAuth.DELETE("/:id/follow", eventController.UnfollowEvent)
 			eventAuth.GET("/:id/followers", eventController.ListEventFollowers)
+			eventAuth.POST("/:id/inquiries", engagementController.SubmitInquiry)
+			eventAuth.GET("/:id/inquiries", engagementController.ListInquiries)
+			eventAuth.POST("/:id/report", engagementController.ReportEvent)
 		}
 
 		// ------------------------------------------------------
@@ -522,6 +576,10 @@ func SetupRouter(
 	})
 
 	router.GET("/ready", func(c *gin.Context) {
+		if db == nil {
+			c.JSON(503, gin.H{"status": "error", "message": "Database not configured", "timestamp": time.Now().UTC()})
+			return
+		}
 		sqlDB, err := db.DB()
 		if err != nil {
 			c.JSON(503, gin.H{"status": "error", "message": "Database connection failed", "timestamp": time.Now().UTC()})

@@ -36,6 +36,16 @@ func TransferToken() string {
 	return randomStr(32)
 }
 
+// SupportReference generates a human-friendly support ticket reference.
+func SupportReference() string {
+	return fmt.Sprintf("SUP_%s_%s", time.Now().UTC().Format("20060102"), randomStr(6))
+}
+
+// WithdrawalReference generates a unique withdrawal reference.
+func WithdrawalReference() string {
+	return fmt.Sprintf("WDR_%s_%s", time.Now().UTC().Format("20060102"), randomStr(8))
+}
+
 func randomStr(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)

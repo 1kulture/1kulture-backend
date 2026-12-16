@@ -25,7 +25,7 @@ func NewCommissionController(cs interfaces.CommissionService) *CommissionControl
 // CreateTier godoc
 // @Summary Create commission tier
 // @Description Admin only.
-// @Tags admin-commission
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -58,7 +58,7 @@ func (c *CommissionController) CreateTier(ctx *gin.Context) {
 // ListTiers godoc
 // @Summary List commission tiers
 // @Description Admin only.
-// @Tags admin-commission
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -81,7 +81,7 @@ func (c *CommissionController) ListTiers(ctx *gin.Context) {
 // UpdateTier godoc
 // @Summary Update commission tier
 // @Description Admin only.
-// @Tags admin-commission
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -121,7 +121,7 @@ func (c *CommissionController) UpdateTier(ctx *gin.Context) {
 // DeleteTier godoc
 // @Summary Delete commission tier
 // @Description Admin only.
-// @Tags admin-commission
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -147,7 +147,7 @@ func (c *CommissionController) DeleteTier(ctx *gin.Context) {
 // SetOverride godoc
 // @Summary Set organizer commission override
 // @Description Admin only. Rate bps = -1 disables override.
-// @Tags admin-commission
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -161,18 +161,16 @@ func (c *CommissionController) DeleteTier(ctx *gin.Context) {
 // @Router /admin/commission/overrides [post]
 func (c *CommissionController) SetOverride(ctx *gin.Context) {
 	var req requests.SetOrganizerCommissionOverrideRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	actorID := ctx.MustGet("user_id").(uuid.UUID)
 	res, err := c.commissionService.SetOverride(ctx.Request.Context(), actorID, &req)
 	if err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Override set successfully", res)
@@ -181,7 +179,7 @@ func (c *CommissionController) SetOverride(ctx *gin.Context) {
 // GetOverride godoc
 // @Summary Get organizer commission override
 // @Description Admin only.
-// @Tags admin-commission
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -209,7 +207,7 @@ func (c *CommissionController) GetOverride(ctx *gin.Context) {
 // DeleteOverride godoc
 // @Summary Delete organizer commission override
 // @Description Admin only.
-// @Tags admin-commission
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth

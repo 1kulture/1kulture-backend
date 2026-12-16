@@ -157,14 +157,23 @@ func WithMeta(c *gin.Context, statusCode int, message string, data interface{}, 
 
 // Paginated sends a paginated response
 func Paginated(c *gin.Context, message string, data interface{}, page, perPage int, total int64) {
-	totalPages := int((total + int64(perPage) - 1) / int64(perPage))
+	if page < 1 {
+		page = 1
+	}
+	if perPage < 1 {
+		perPage = 20
+	}
+	totalPages := 0
+	if total > 0 {
+		totalPages = int((total + int64(perPage) - 1) / int64(perPage))
+	}
 	meta := &Meta{
 		Page:       page,
 		PerPage:    perPage,
 		Total:      total,
 		TotalPages: totalPages,
 		HasNext:    page < totalPages,
-		HasPrev:    page > 1,
+		HasPrev:    page > 1 && totalPages > 0,
 	}
 	WithMeta(c, http.StatusOK, message, data, meta)
 }

@@ -117,12 +117,12 @@ func (s *interestService) GetInterestSlugs(ctx context.Context, userID uuid.UUID
 
 func (s *interestService) audit(ctx context.Context, actorID *uuid.UUID, action string) {
 	log := &models.AuditLog{
-		UserID:     actorID,
-		Action:     action,
-		Resource:   "user_interest",
-		IPAddress:  getContextString(ctx, "ip_address"),
-		UserAgent:  getContextString(ctx, "user_agent"),
-		Status:     "success",
+		UserID:    actorID,
+		Action:    action,
+		Resource:  "user_interest",
+		IPAddress: getContextString(ctx, "ip_address"),
+		UserAgent: getContextString(ctx, "user_agent"),
+		Status:    "success",
 	}
 	if err := s.auditLogRepo.Create(ctx, log); err != nil {
 		logger.Error("Failed to write audit log: ", err)

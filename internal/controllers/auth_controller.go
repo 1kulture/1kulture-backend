@@ -2,13 +2,11 @@ package controllers
 
 import (
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 
 	"github.com/1kulture/1kulture-backend/internal/requests"
 	"github.com/1kulture/1kulture-backend/internal/services/interfaces"
 	"github.com/1kulture/1kulture-backend/internal/utils/logger"
 	"github.com/1kulture/1kulture-backend/internal/utils/response"
-	"github.com/1kulture/1kulture-backend/internal/utils/validator"
 
 	_ "github.com/1kulture/1kulture-backend/internal/responses"
 )
@@ -24,40 +22,28 @@ func NewAuthController(authService interfaces.AuthService) *AuthController {
 }
 
 // SignUp godoc
-// @Summary Register a new user
-// @Description Create a new user account
-// @Tags auth
+// @Summary [Step 1] Register account (Guest / Host / Vendor)
+// @Description Screen: Select Type -> Create Account. Registers user with optional role ('guest' default, 'event_manager', or 'vendor') and emails a 4-digit OTP. Next: verify email via POST /auth/verify-email.
+// @Tags 01 · Onboarding & Auth
 // @Accept json
 // @Produce json
-// @Param request body requests.SignUpRequest true "Sign up request"
-// @Success 201 {object} responses.AuthResponse "Account created successfully"
+// @Param request body requests.SignUpRequest true "Registration payload (accept_terms must be true)"
+// @Success 201 {object} responses.AuthResponse "Account created"
 // @Failure 400 {object} responses.ErrorResponse "Bad request"
 // @Failure 409 {object} responses.ErrorResponse "Email already registered"
-// @Failure 422 {object} responses.ErrorResponse "Validation error"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /auth/signup [post]
 func (c *AuthController) SignUp(ctx *gin.Context) {
 	var req requests.SignUpRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 
-	// Validate request
-	if errors := validator.Struct(req); errors != nil {
-		response.ValidationError(ctx, errors)
-		return
-	}
-
-	// Call service
 	result, err := c.authService.SignUp(ctx.Request.Context(), &req)
 	if err != nil {
 		logger.WithRequest(ctx).Error("SignUp failed: ", err)
-		if err.Error() == "email already registered" {
-			response.Conflict(ctx, "Email already registered", nil)
-			return
-		}
-		response.InternalServerError(ctx, "Failed to create account")
+		handleDomainError(ctx, err)
 		return
 	}
 
@@ -65,32 +51,24 @@ func (c *AuthController) SignUp(ctx *gin.Context) {
 }
 
 // SignIn godoc
-// @Summary Sign in a user
-// @Description Authenticate user and get tokens
-// @Tags auth
+// @Summary [Step 3] Sign in & get JWT tokens
+// @Description Screen: User Login. Authenticates email + password and returns access_token and refresh_token. Next: fetch categories (GET /categories), interests (GET /users/me/interests), or Discover feed (GET /events).
+// @Tags 01 · Onboarding & Auth
 // @Accept json
 // @Produce json
-// @Param request body requests.SignInRequest true "Sign in request"
-// @Success 200 {object} responses.AuthResponse "Signed in successfully"
+// @Param request body requests.SignInRequest true "Login credentials"
+// @Success 200 {object} responses.AuthResponse "Signed in"
 // @Failure 400 {object} responses.ErrorResponse "Bad request"
-// @Failure 401 {object} responses.ErrorResponse "Invalid credentials"
-// @Failure 422 {object} responses.ErrorResponse "Validation error"
+// @Failure 401 {object} responses.ErrorResponse "Invalid credentials or unverified email"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /auth/signin [post]
 func (c *AuthController) SignIn(ctx *gin.Context) {
 	var req requests.SignInRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 
-	// Validate request
-	if errors := validator.Struct(req); errors != nil {
-		response.ValidationError(ctx, errors)
-		return
-	}
-
-	// Call service
 	result, err := c.authService.SignIn(ctx.Request.Context(), &req)
 	if err != nil {
 		logger.WithRequest(ctx).Warning("SignIn failed: ", err)
@@ -102,7 +80,7 @@ func (c *AuthController) SignIn(ctx *gin.Context) {
 		case "account is not active":
 			response.Unauthorized(ctx, "Account is not active", nil)
 		default:
-			response.InternalServerError(ctx, "Failed to sign in")
+			handleDomainError(ctx, err)
 		}
 		return
 	}
@@ -111,45 +89,27 @@ func (c *AuthController) SignIn(ctx *gin.Context) {
 }
 
 // VerifyEmail godoc
-// @Summary Verify email address
-// @Description Verify email with 4-digit code
-// @Tags auth
+// @Summary [Step 2] Verify email with 4-digit OTP
+// @Description Screen: Verification OTP. Verifies email address using the 4-digit code sent at sign-up. Next: sign in via POST /auth/signin.
+// @Tags 01 · Onboarding & Auth
 // @Accept json
 // @Produce json
-// @Param request body requests.VerifyEmailRequest true "Verify email request"
-// @Success 200 {object} responses.Response "Email verified successfully"
-// @Failure 400 {object} responses.ErrorResponse "Invalid verification code"
-// @Failure 422 {object} responses.ErrorResponse "Validation error"
+// @Param request body requests.VerifyEmailRequest true "Email and 4-digit code"
+// @Success 200 {object} responses.Response "Email verified"
+// @Failure 400 {object} responses.ErrorResponse "Invalid or expired code"
+// @Failure 409 {object} responses.ErrorResponse "Email already verified"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /auth/verify-email [post]
 func (c *AuthController) VerifyEmail(ctx *gin.Context) {
 	var req requests.VerifyEmailRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 
-	// Validate request
-	if errors := validator.Struct(req); errors != nil {
-		response.ValidationError(ctx, errors)
-		return
-	}
-
-	// Call service
 	if err := c.authService.VerifyEmail(ctx.Request.Context(), &req); err != nil {
 		logger.WithRequest(ctx).Warning("VerifyEmail failed: ", err)
-		switch err.Error() {
-		case "invalid verification code":
-			response.BadRequest(ctx, "Invalid verification code", nil)
-		case "verification code expired":
-			response.BadRequest(ctx, "Verification code expired", nil)
-		case "too many attempts, please resend code":
-			response.BadRequest(ctx, "Too many attempts, please resend code", nil)
-		case "email already verified":
-			response.Conflict(ctx, "Email already verified", nil)
-		default:
-			response.InternalServerError(ctx, "Failed to verify email")
-		}
+		handleDomainError(ctx, err)
 		return
 	}
 
@@ -157,38 +117,27 @@ func (c *AuthController) VerifyEmail(ctx *gin.Context) {
 }
 
 // ResendVerification godoc
-// @Summary Resend verification code
-// @Description Resend email verification code
-// @Tags auth
+// @Summary [Step 2b] Resend email verification OTP
+// @Description Screen: Verification OTP > Resend Code. Issues a fresh 4-digit OTP for unverified accounts.
+// @Tags 01 · Onboarding & Auth
 // @Accept json
 // @Produce json
-// @Param request body requests.ResendVerificationRequest true "Resend verification request"
+// @Param request body requests.ResendVerificationRequest true "Email address"
 // @Success 200 {object} responses.Response "Verification code sent"
 // @Failure 400 {object} responses.ErrorResponse "Bad request"
-// @Failure 422 {object} responses.ErrorResponse "Validation error"
+// @Failure 409 {object} responses.ErrorResponse "Email already verified"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /auth/resend-verification [post]
 func (c *AuthController) ResendVerification(ctx *gin.Context) {
 	var req requests.ResendVerificationRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 
-	// Validate request
-	if errors := validator.Struct(req); errors != nil {
-		response.ValidationError(ctx, errors)
-		return
-	}
-
-	// Call service
 	if err := c.authService.ResendVerification(ctx.Request.Context(), &req); err != nil {
 		logger.WithRequest(ctx).Warning("ResendVerification failed: ", err)
-		if err.Error() == "email already verified" {
-			response.Conflict(ctx, "Email already verified", nil)
-			return
-		}
-		response.InternalServerError(ctx, "Failed to resend verification code")
+		handleDomainError(ctx, err)
 		return
 	}
 
@@ -196,32 +145,23 @@ func (c *AuthController) ResendVerification(ctx *gin.Context) {
 }
 
 // RefreshToken godoc
-// @Summary Refresh access token
-// @Description Get new access token using refresh token
-// @Tags auth
+// @Summary [Session] Refresh JWT access token
+// @Description Exchanges a valid refresh_token for a new access/refresh token pair.
+// @Tags 01 · Onboarding & Auth
 // @Accept json
 // @Produce json
-// @Param request body requests.RefreshTokenRequest true "Refresh token request"
-// @Success 200 {object} responses.TokenResponse "Token refreshed successfully"
-// @Failure 400 {object} responses.ErrorResponse "Bad request"
+// @Param request body requests.RefreshTokenRequest true "Refresh token"
+// @Success 200 {object} responses.TokenResponse "Token refreshed"
 // @Failure 401 {object} responses.ErrorResponse "Invalid refresh token"
-// @Failure 422 {object} responses.ErrorResponse "Validation error"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /auth/refresh-token [post]
 func (c *AuthController) RefreshToken(ctx *gin.Context) {
 	var req requests.RefreshTokenRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 
-	// Validate request
-	if errors := validator.Struct(req); errors != nil {
-		response.ValidationError(ctx, errors)
-		return
-	}
-
-	// Call service
 	result, err := c.authService.RefreshToken(ctx.Request.Context(), &req)
 	if err != nil {
 		logger.WithRequest(ctx).Warning("RefreshToken failed: ", err)
@@ -233,35 +173,26 @@ func (c *AuthController) RefreshToken(ctx *gin.Context) {
 }
 
 // Logout godoc
-// @Summary Logout user
-// @Description Revoke refresh token
-// @Tags auth
+// @Summary [Session] Logout & revoke refresh token
+// @Description Screen: Profile > Logout. Revokes the current session's refresh token.
+// @Tags 01 · Onboarding & Auth
 // @Accept json
 // @Produce json
-// @Param request body requests.LogoutRequest true "Logout request"
-// @Success 200 {object} responses.Response "Logged out successfully"
-// @Failure 400 {object} responses.ErrorResponse "Bad request"
-// @Failure 401 {object} responses.ErrorResponse "Invalid token"
-// @Failure 422 {object} responses.ErrorResponse "Validation error"
+// @Param request body requests.LogoutRequest true "Refresh token to revoke"
+// @Success 200 {object} responses.Response "Logged out"
+// @Failure 401 {object} responses.ErrorResponse "Invalid refresh token"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /auth/logout [post]
 func (c *AuthController) Logout(ctx *gin.Context) {
 	var req requests.LogoutRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 
-	// Validate request
-	if errors := validator.Struct(req); errors != nil {
-		response.ValidationError(ctx, errors)
-		return
-	}
-
-	// Call service
 	if err := c.authService.Logout(ctx.Request.Context(), &req); err != nil {
 		logger.WithRequest(ctx).Warning("Logout failed: ", err)
-		response.InternalServerError(ctx, "Failed to logout")
+		handleDomainError(ctx, err)
 		return
 	}
 
@@ -269,31 +200,22 @@ func (c *AuthController) Logout(ctx *gin.Context) {
 }
 
 // ForgotPassword godoc
-// @Summary Request password reset
-// @Description Send password reset email
-// @Tags auth
+// @Summary [Recovery 1] Request password reset OTP
+// @Description Screen: Forgot Password. Sends a 4-digit reset code if the email exists. Next: verify OTP via POST /auth/verify-password-reset.
+// @Tags 01 · Onboarding & Auth
 // @Accept json
 // @Produce json
-// @Param request body requests.ForgotPasswordRequest true "Forgot password request"
-// @Success 200 {object} responses.Response "Password reset email sent"
-// @Failure 400 {object} responses.ErrorResponse "Bad request"
-// @Failure 422 {object} responses.ErrorResponse "Validation error"
+// @Param request body requests.ForgotPasswordRequest true "Account email"
+// @Success 200 {object} responses.Response "Reset code dispatched if account exists"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /auth/forgot-password [post]
 func (c *AuthController) ForgotPassword(ctx *gin.Context) {
 	var req requests.ForgotPasswordRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 
-	// Validate request
-	if errors := validator.Struct(req); errors != nil {
-		response.ValidationError(ctx, errors)
-		return
-	}
-
-	// Call service
 	if err := c.authService.ForgotPassword(ctx.Request.Context(), &req); err != nil {
 		logger.WithRequest(ctx).Error("ForgotPassword failed: ", err)
 		response.InternalServerError(ctx, "Failed to process request")
@@ -305,31 +227,23 @@ func (c *AuthController) ForgotPassword(ctx *gin.Context) {
 }
 
 // VerifyPasswordResetOTP godoc
-// @Summary Verify password reset OTP
-// @Description Verify password reset 4-digit code
-// @Tags auth
+// @Summary [Recovery 2] Verify password reset OTP
+// @Description Screen: Forgot Password > OTP Verification. Validates the 4-digit code before showing the new password form. Next: submit POST /auth/reset-password.
+// @Tags 01 · Onboarding & Auth
 // @Accept json
 // @Produce json
-// @Param request body requests.VerifyPasswordResetOTPRequest true "Verify OTP request"
-// @Success 200 {object} responses.Response "OTP verified successfully"
-// @Failure 400 {object} responses.ErrorResponse "Invalid or expired OTP"
-// @Failure 422 {object} responses.ErrorResponse "Validation error"
+// @Param request body requests.VerifyPasswordResetOTPRequest true "Email and 4-digit reset code"
+// @Success 200 {object} responses.Response "OTP verified"
+// @Failure 400 {object} responses.ErrorResponse "Invalid or expired reset code"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /auth/verify-password-reset [post]
 func (c *AuthController) VerifyPasswordResetOTP(ctx *gin.Context) {
 	var req requests.VerifyPasswordResetOTPRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 
-	// Validate request
-	if errors := validator.Struct(req); errors != nil {
-		response.ValidationError(ctx, errors)
-		return
-	}
-
-	// Call service
 	if err := c.authService.VerifyPasswordResetOTP(ctx.Request.Context(), &req); err != nil {
 		logger.WithRequest(ctx).Warning("VerifyPasswordResetOTP failed: ", err)
 		response.BadRequest(ctx, "Invalid or expired reset code", nil)
@@ -340,38 +254,26 @@ func (c *AuthController) VerifyPasswordResetOTP(ctx *gin.Context) {
 }
 
 // ResetPassword godoc
-// @Summary Reset password
-// @Description Reset password
-// @Tags auth
+// @Summary [Recovery 3] Reset password using OTP
+// @Description Screen: Change/Reset Password. Completes password reset using verified OTP code. Next: sign in via POST /auth/signin.
+// @Tags 01 · Onboarding & Auth
 // @Accept json
 // @Produce json
-// @Param request body requests.ResetPasswordRequest true "Reset password request"
-// @Success 200 {object} responses.Response "Password reset successfully"
-// @Failure 400 {object} responses.ErrorResponse "Invalid or expired code"
-// @Failure 422 {object} responses.ErrorResponse "Validation error"
+// @Param request body requests.ResetPasswordRequest true "Email, 4-digit code, and new password"
+// @Success 200 {object} responses.Response "Password reset"
+// @Failure 400 {object} responses.ErrorResponse "Invalid or expired reset code"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /auth/reset-password [post]
 func (c *AuthController) ResetPassword(ctx *gin.Context) {
 	var req requests.ResetPasswordRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 
-	// Validate request
-	if errors := validator.Struct(req); errors != nil {
-		response.ValidationError(ctx, errors)
-		return
-	}
-
-	// Call service
 	if err := c.authService.ResetPassword(ctx.Request.Context(), &req); err != nil {
 		logger.WithRequest(ctx).Warning("ResetPassword failed: ", err)
-		if err.Error() == "invalid or expired reset code" {
-			response.BadRequest(ctx, "Invalid or expired reset code", nil)
-			return
-		}
-		response.InternalServerError(ctx, "Failed to reset password")
+		handleDomainError(ctx, err)
 		return
 	}
 
@@ -379,57 +281,33 @@ func (c *AuthController) ResetPassword(ctx *gin.Context) {
 }
 
 // ChangePassword godoc
-// @Summary Change password
-// @Description Change password for authenticated user
-// @Tags auth
+// @Summary [Step 3] Change current user password
+// @Description Screen: Profile > Change Password. Updates password after verifying current_password.
+// @Tags 12 · Notifications & User Profile
 // @Accept json
 // @Produce json
 // @Security BearerAuth
-// @Param request body requests.ChangePasswordRequest true "Change password request"
-// @Success 200 {object} responses.Response "Password changed successfully"
-// @Failure 400 {object} responses.ErrorResponse "Invalid password"
+// @Param request body requests.ChangePasswordRequest true "Current and new password"
+// @Success 200 {object} responses.Response "Password changed"
+// @Failure 400 {object} responses.ErrorResponse "Incorrect current password or same password"
 // @Failure 401 {object} responses.ErrorResponse "Unauthorized"
-// @Failure 422 {object} responses.ErrorResponse "Validation error"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /auth/change-password [post]
 func (c *AuthController) ChangePassword(ctx *gin.Context) {
 	var req requests.ChangePasswordRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 
-	// Validate request
-	if errors := validator.Struct(req); errors != nil {
-		response.ValidationError(ctx, errors)
-		return
-	}
-
-	// Get user ID from context
-	userID, exists := ctx.Get("user_id")
-	if !exists {
-		response.Unauthorized(ctx, "User not authenticated", nil)
-		return
-	}
-
-	// Convert user ID to string
-	userIDStr, ok := userID.(uuid.UUID)
+	userID, ok := requireActorID(ctx)
 	if !ok {
-		response.InternalServerError(ctx, "Invalid user ID format")
 		return
 	}
 
-	// Call service
-	if err := c.authService.ChangePassword(ctx.Request.Context(), userIDStr.String(), &req); err != nil {
+	if err := c.authService.ChangePassword(ctx.Request.Context(), userID.String(), &req); err != nil {
 		logger.WithRequest(ctx).Warning("ChangePassword failed: ", err)
-		switch err.Error() {
-		case "current password is incorrect":
-			response.BadRequest(ctx, "Current password is incorrect", nil)
-		case "new password must be different from current password":
-			response.BadRequest(ctx, "New password must be different from current password", nil)
-		default:
-			response.InternalServerError(ctx, "Failed to change password")
-		}
+		handleDomainError(ctx, err)
 		return
 	}
 

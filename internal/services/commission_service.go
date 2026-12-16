@@ -40,7 +40,7 @@ func (s *commissionService) CreateTier(ctx context.Context, req *requests.Create
 		Name:            req.Name,
 		MinRevenueMinor: req.MinRevenueMinor,
 		MaxRevenueMinor: req.MaxRevenueMinor,
-		RateBps:         req.RateBps,
+		RateBps:         *req.RateBps,
 		Priority:        req.Priority,
 		IsActive:        true,
 	}
@@ -108,7 +108,7 @@ func (s *commissionService) SetOverride(ctx context.Context, actorID uuid.UUID, 
 	}
 	o := &models.OrganizerCommissionOverride{
 		OrganizerID: organizerID,
-		RateBps:     req.RateBps,
+		RateBps:     *req.RateBps,
 		Reason:      req.Reason,
 		SetBy:       &actorID,
 	}

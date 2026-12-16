@@ -153,6 +153,12 @@ func (r *eventFollowerRepository) IsFollowing(ctx context.Context, eventID, user
 func (r *eventFollowerRepository) FindByEvent(ctx context.Context, eventID uuid.UUID, page, perPage int) ([]models.EventFollower, int64, error) {
 	var list []models.EventFollower
 	var total int64
+	if page < 1 {
+		page = 1
+	}
+	if perPage < 1 || perPage > 100 {
+		perPage = 20
+	}
 	q := r.db.WithContext(ctx).Model(&models.EventFollower{}).Where("event_id = ?", eventID)
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, fmt.Errorf("failed to count followers: %w", err)
@@ -160,6 +166,31 @@ func (r *eventFollowerRepository) FindByEvent(ctx context.Context, eventID uuid.
 	offset := (page - 1) * perPage
 	if err := q.Preload("User").Order("created_at desc").Limit(perPage).Offset(offset).Find(&list).Error; err != nil {
 		return nil, 0, fmt.Errorf("failed to list followers: %w", err)
+	}
+	return list, total, nil
+}
+
+func (r *eventFollowerRepository) FindByUser(ctx context.Context, userID uuid.UUID, page, perPage int) ([]models.EventFollower, int64, error) {
+	var list []models.EventFollower
+	var total int64
+	if page < 1 {
+		page = 1
+	}
+	if perPage < 1 || perPage > 100 {
+		perPage = 20
+	}
+	q := r.db.WithContext(ctx).Model(&models.EventFollower{}).
+		Joins("JOIN events ON events.id = event_followers.event_id AND events.deleted_at IS NULL").
+		Where("event_followers.user_id = ? AND events.status != ?", userID, models.EventStatusArchived)
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, fmt.Errorf("failed to count saved events: %w", err)
+	}
+	offset := (page - 1) * perPage
+	if err := q.Preload("Event").Preload("Event.Organizer").
+		Order("event_followers.created_at desc").
+		Limit(perPage).Offset(offset).
+		Find(&list).Error; err != nil {
+		return nil, 0, fmt.Errorf("failed to list saved events: %w", err)
 	}
 	return list, total, nil
 }

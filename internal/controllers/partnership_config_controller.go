@@ -23,7 +23,7 @@ func NewPartnershipConfigController(s serviceInterfaces.PartnershipConfigService
 // UpsertPartnershipConfig godoc
 // @Summary Configure event partnership mode
 // @Description Organizer/co-organizer only. Creates or updates the partnership config for an event.
-// @Tags event-partnerships
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -63,7 +63,7 @@ func (c *PartnershipConfigController) Upsert(ctx *gin.Context) {
 // GetPartnershipConfig godoc
 // @Summary Get event partnership config
 // @Description Public for published events; else requires organizer access.
-// @Tags event-partnerships
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Param id path string true "Event ID"
@@ -89,7 +89,7 @@ func (c *PartnershipConfigController) Get(ctx *gin.Context) {
 // AddOpportunity godoc
 // @Summary Add partnership opportunity
 // @Description Organizer/co-organizer only.
-// @Tags event-partnerships
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -129,7 +129,7 @@ func (c *PartnershipConfigController) AddOpportunity(ctx *gin.Context) {
 // UpdateOpportunity godoc
 // @Summary Update partnership opportunity
 // @Description Organizer/co-organizer only.
-// @Tags event-partnerships
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -175,7 +175,7 @@ func (c *PartnershipConfigController) UpdateOpportunity(ctx *gin.Context) {
 // DeleteOpportunity godoc
 // @Summary Delete partnership opportunity
 // @Description Organizer/co-organizer only.
-// @Tags event-partnerships
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -208,7 +208,7 @@ func (c *PartnershipConfigController) DeleteOpportunity(ctx *gin.Context) {
 
 // ListOpportunities godoc
 // @Summary List partnership opportunities for an event
-// @Tags event-partnerships
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Param id path string true "Event ID"

@@ -28,6 +28,7 @@ type EventFollowerRepository interface {
 	Unfollow(ctx context.Context, eventID, userID uuid.UUID) error
 	IsFollowing(ctx context.Context, eventID, userID uuid.UUID) (bool, error)
 	FindByEvent(ctx context.Context, eventID uuid.UUID, page, perPage int) ([]models.EventFollower, int64, error)
+	FindByUser(ctx context.Context, userID uuid.UUID, page, perPage int) ([]models.EventFollower, int64, error)
 	CountByEvent(ctx context.Context, eventID uuid.UUID) (int64, error)
 }
 

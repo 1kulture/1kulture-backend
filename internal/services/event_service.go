@@ -26,6 +26,7 @@ type eventService struct {
 	orgFollowerRepo interfaces.OrganizerFollowerRepository
 	shareRepo       interfaces.EventShareRepository
 	currencyRepo    interfaces.CurrencyRepository
+	ttRepo          interfaces.TicketTypeRepository
 	settingService  serviceInterfaces.SettingService
 	auditLogRepo    interfaces.AuditLogRepository
 }
@@ -39,6 +40,7 @@ func NewEventService(
 	orgFollowerRepo interfaces.OrganizerFollowerRepository,
 	shareRepo interfaces.EventShareRepository,
 	currencyRepo interfaces.CurrencyRepository,
+	ttRepo interfaces.TicketTypeRepository,
 	settingService serviceInterfaces.SettingService,
 	auditLogRepo interfaces.AuditLogRepository,
 ) serviceInterfaces.EventService {
@@ -51,6 +53,7 @@ func NewEventService(
 		orgFollowerRepo: orgFollowerRepo,
 		shareRepo:       shareRepo,
 		currencyRepo:    currencyRepo,
+		ttRepo:          ttRepo,
 		settingService:  settingService,
 		auditLogRepo:    auditLogRepo,
 	}
@@ -319,23 +322,101 @@ func (s *eventService) Delete(ctx context.Context, actorID, eventID uuid.UUID) e
 }
 
 func (s *eventService) List(ctx context.Context, filter interfaces.EventListFilter, viewerID *uuid.UUID) ([]responses.EventSummaryResponse, int64, error) {
-	// If filtering by organizer and viewer is that organizer, include drafts.
-	// Otherwise force published.
-	if filter.OrganizerID == nil || viewerID == nil || *filter.OrganizerID != *viewerID {
-		if filter.Status == "" || filter.Status == string(models.EventStatusDraft) {
+	isOwnListing := filter.OrganizerID != nil && viewerID != nil && *filter.OrganizerID == *viewerID
+	if !isOwnListing {
+		filter.PublicOnly = true
+		if filter.Status == "" || filter.Status == string(models.EventStatusDraft) || filter.Status == string(models.EventStatusArchived) {
 			filter.Status = string(models.EventStatusPublished)
 		}
+	} else if filter.Status == "" {
+		filter.IncludeAllStatuses = true
 	}
 
 	events, total, err := s.eventRepo.List(ctx, filter)
 	if err != nil {
 		return nil, 0, err
 	}
+	return s.enrichEventSummaries(ctx, events, viewerID), total, nil
+}
+
+func (s *eventService) ListMyEvents(ctx context.Context, actorID uuid.UUID, status string, page, perPage int) ([]responses.EventSummaryResponse, int64, error) {
+	filter := interfaces.EventListFilter{
+		OrganizerID:        &actorID,
+		Status:             status,
+		IncludeAllStatuses: status == "",
+		Page:               page,
+		PerPage:            perPage,
+	}
+	events, total, err := s.eventRepo.List(ctx, filter)
+	if err != nil {
+		return nil, 0, err
+	}
+	return s.enrichEventSummaries(ctx, events, &actorID), total, nil
+}
+
+func (s *eventService) ListSavedEvents(ctx context.Context, userID uuid.UUID, page, perPage int) ([]responses.EventSummaryResponse, int64, error) {
+	followers, total, err := s.followerRepo.FindByUser(ctx, userID, page, perPage)
+	if err != nil {
+		return nil, 0, err
+	}
+	events := make([]models.Event, 0, len(followers))
+	for i := range followers {
+		if followers[i].Event.ID != uuid.Nil {
+			events = append(events, followers[i].Event)
+		}
+	}
+	summaries := s.enrichEventSummaries(ctx, events, &userID)
+	for i := range summaries {
+		summaries[i].IsFollowing = true
+	}
+	return summaries, total, nil
+}
+
+func (s *eventService) enrichEventSummaries(ctx context.Context, events []models.Event, viewerID *uuid.UUID) []responses.EventSummaryResponse {
 	out := make([]responses.EventSummaryResponse, 0, len(events))
 	for i := range events {
-		out = append(out, *toEventSummary(&events[i]))
+		summary := *toEventSummary(&events[i])
+		if s.ttRepo != nil {
+			if tts, err := s.ttRepo.FindByEvent(ctx, events[i].ID, false); err == nil {
+				var minPrice, maxPrice int64
+				hasTier := false
+				for _, tt := range tts {
+					if !tt.IsActive {
+						continue
+					}
+					summary.TicketsRemaining += tt.Remaining()
+					if tt.PriceMinor == 0 {
+						summary.HasFreeTickets = true
+					}
+					if !hasTier {
+						minPrice = tt.PriceMinor
+						maxPrice = tt.PriceMinor
+						hasTier = true
+					} else {
+						if tt.PriceMinor < minPrice {
+							minPrice = tt.PriceMinor
+						}
+						if tt.PriceMinor > maxPrice {
+							maxPrice = tt.PriceMinor
+						}
+					}
+				}
+				if hasTier {
+					minCopy := minPrice
+					maxCopy := maxPrice
+					summary.MinPriceMinor = &minCopy
+					summary.MaxPriceMinor = &maxCopy
+				}
+			}
+		}
+		if viewerID != nil && s.followerRepo != nil {
+			if following, err := s.followerRepo.IsFollowing(ctx, events[i].ID, *viewerID); err == nil {
+				summary.IsFollowing = following
+			}
+		}
+		out = append(out, summary)
 	}
-	return out, total, nil
+	return out
 }
 
 // ---------- Lifecycle ----------
@@ -1010,7 +1091,9 @@ func toEventSummary(e *models.Event) *responses.EventSummaryResponse {
 		BannerURL:    e.BannerURL,
 		Category:     e.Category,
 		EventType:    string(e.EventType),
+		VenueName:    e.VenueName,
 		VenueCity:    e.VenueCity,
+		VenueState:   e.VenueState,
 		VenueCountry: e.VenueCountry,
 		Timezone:     e.Timezone,
 		StartAt:      e.StartAt,

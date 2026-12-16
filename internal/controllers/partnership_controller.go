@@ -27,7 +27,7 @@ func NewPartnershipController(s serviceInterfaces.PartnershipService) *Partnersh
 // CreatePartnershipRequest godoc
 // @Summary Request a partnership
 // @Description Brand requests to partner with an event.
-// @Tags partnerships
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -68,7 +68,7 @@ func (c *PartnershipController) Create(ctx *gin.Context) {
 // ListMyBrandRequests godoc
 // @Summary List my partnership requests (brand)
 // @Description Requests made by the authenticated brand.
-// @Tags partnerships
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -94,7 +94,7 @@ func (c *PartnershipController) ListMine(ctx *gin.Context) {
 
 // CancelPartnershipRequest godoc
 // @Summary Cancel a partnership request (brand)
-// @Tags partnerships
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -127,7 +127,7 @@ func (c *PartnershipController) Cancel(ctx *gin.Context) {
 // ListEventRequests godoc
 // @Summary List partnership requests for an event (organizer)
 // @Description Organizer/co-organizer only.
-// @Tags partnerships
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -162,7 +162,7 @@ func (c *PartnershipController) ListEventRequests(ctx *gin.Context) {
 // DecidePartnershipRequest godoc
 // @Summary Approve or decline a partnership request (organizer)
 // @Description Organizer/co-organizer only.
-// @Tags partnerships
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -197,7 +197,7 @@ func (c *PartnershipController) Decide(ctx *gin.Context) {
 // ActivatePartnership godoc
 // @Summary Mark a partnership as active
 // @Description Organizer/co-organizer only.
-// @Tags partnerships
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -226,7 +226,7 @@ func (c *PartnershipController) Activate(ctx *gin.Context) {
 // CompletePartnership godoc
 // @Summary Mark a partnership as completed
 // @Description Organizer/co-organizer only.
-// @Tags partnerships
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -254,7 +254,7 @@ func (c *PartnershipController) Complete(ctx *gin.Context) {
 
 // GetPartnership godoc
 // @Summary Get a partnership
-// @Tags partnerships
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -284,7 +284,7 @@ func (c *PartnershipController) Get(ctx *gin.Context) {
 // PartnershipDashboard godoc
 // @Summary Partnership dashboard
 // @Description Organizer dashboard: counts by status. Pass event_id to scope to one event.
-// @Tags partnerships
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -317,7 +317,7 @@ func (c *PartnershipController) Dashboard(ctx *gin.Context) {
 // AdminListPartnerships godoc
 // @Summary List all partnerships (admin)
 // @Description Admin only.
-// @Tags admin-partnerships
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth

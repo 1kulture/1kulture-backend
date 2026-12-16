@@ -2,13 +2,11 @@ package controllers
 
 import (
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 
 	"github.com/1kulture/1kulture-backend/internal/requests"
 	"github.com/1kulture/1kulture-backend/internal/services/interfaces"
 	"github.com/1kulture/1kulture-backend/internal/utils/logger"
 	"github.com/1kulture/1kulture-backend/internal/utils/response"
-	"github.com/1kulture/1kulture-backend/internal/utils/validator"
 
 	_ "github.com/1kulture/1kulture-backend/internal/responses"
 )
@@ -24,7 +22,7 @@ func NewSettingController(settingService interfaces.SettingService) *SettingCont
 // CreateSetting godoc
 // @Summary Create a new setting
 // @Description Admin only. Creates a globally configurable setting.
-// @Tags admin-settings
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -39,19 +37,17 @@ func NewSettingController(settingService interfaces.SettingService) *SettingCont
 // @Router /admin/settings [post]
 func (c *SettingController) Create(ctx *gin.Context) {
 	var req requests.CreateSettingRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	actorID := ctx.MustGet("user_id").(uuid.UUID)
 	res, err := c.settingService.Create(ctx.Request.Context(), actorID, &req)
 	if err != nil {
 		logger.WithRequest(ctx).Error("CreateSetting failed: ", err)
-		response.Conflict(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Created(ctx, "Setting created successfully", res)
@@ -60,7 +56,7 @@ func (c *SettingController) Create(ctx *gin.Context) {
 // ListSettings godoc
 // @Summary List settings
 // @Description Admin only. Lists all settings, optionally filtered by category.
-// @Tags admin-settings
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -84,7 +80,7 @@ func (c *SettingController) List(ctx *gin.Context) {
 // GetSetting godoc
 // @Summary Get a setting
 // @Description Admin only. Fetch a setting by key.
-// @Tags admin-settings
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -108,7 +104,7 @@ func (c *SettingController) Get(ctx *gin.Context) {
 // UpdateSetting godoc
 // @Summary Update a setting
 // @Description Admin only.
-// @Tags admin-settings
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -123,22 +119,16 @@ func (c *SettingController) Get(ctx *gin.Context) {
 // @Router /admin/settings [put]
 func (c *SettingController) Update(ctx *gin.Context) {
 	var req requests.UpdateSettingRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	actorID := ctx.MustGet("user_id").(uuid.UUID)
 	res, err := c.settingService.Update(ctx.Request.Context(), actorID, &req)
 	if err != nil {
-		if err.Error() == "setting not found" {
-			response.NotFound(ctx, err.Error())
-			return
-		}
-		response.InternalServerError(ctx, "Failed to update setting")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Setting updated successfully", res)
@@ -147,7 +137,7 @@ func (c *SettingController) Update(ctx *gin.Context) {
 // BulkUpdateSettings godoc
 // @Summary Bulk update settings
 // @Description Admin only. Update multiple settings in one request.
-// @Tags admin-settings
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -161,19 +151,17 @@ func (c *SettingController) Update(ctx *gin.Context) {
 // @Router /admin/settings/bulk [put]
 func (c *SettingController) BulkUpdate(ctx *gin.Context) {
 	var req requests.BulkUpdateSettingsRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	actorID := ctx.MustGet("user_id").(uuid.UUID)
 	res, err := c.settingService.BulkUpdate(ctx.Request.Context(), actorID, &req)
 	if err != nil {
 		logger.WithRequest(ctx).Error("BulkUpdateSettings failed: ", err)
-		response.InternalServerError(ctx, "Failed to bulk update settings")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Settings updated successfully", res)
@@ -182,7 +170,7 @@ func (c *SettingController) BulkUpdate(ctx *gin.Context) {
 // DeleteSetting godoc
 // @Summary Delete a setting
 // @Description Admin only.
-// @Tags admin-settings
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -204,7 +192,7 @@ func (c *SettingController) Delete(ctx *gin.Context) {
 // PublicSettings godoc
 // @Summary Get public settings
 // @Description Public endpoint. Returns settings marked as public.
-// @Tags settings
+// @Tags 02 · Discover & Filter
 // @Accept json
 // @Produce json
 // @Success 200 {object} responses.PublicSettingsResponse "Public settings"

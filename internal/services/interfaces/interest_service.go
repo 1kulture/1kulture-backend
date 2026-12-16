@@ -3,9 +3,9 @@ package interfaces
 import (
 	"context"
 
-	"github.com/google/uuid"
 	"github.com/1kulture/1kulture-backend/internal/requests"
 	"github.com/1kulture/1kulture-backend/internal/responses"
+	"github.com/google/uuid"
 )
 
 type InterestService interface {

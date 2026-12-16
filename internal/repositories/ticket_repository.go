@@ -3,6 +3,8 @@ package repositories
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -61,6 +63,7 @@ func (r *ticketRepository) FindByOrder(ctx context.Context, orderID uuid.UUID) (
 	var list []models.Ticket
 	if err := r.db.WithContext(ctx).
 		Preload("TicketType").
+		Preload("Event").
 		Where("order_id = ?", orderID).
 		Find(&list).Error; err != nil {
 		return nil, fmt.Errorf("failed to find tickets by order: %w", err)
@@ -69,15 +72,26 @@ func (r *ticketRepository) FindByOrder(ctx context.Context, orderID uuid.UUID) (
 }
 
 func (r *ticketRepository) FindByUser(ctx context.Context, userID uuid.UUID, page, perPage int) ([]models.Ticket, int64, error) {
+	return r.FindByUserFiltered(ctx, userID, repoInterfaces.TicketFilter{}, page, perPage)
+}
+
+func (r *ticketRepository) FindByUserFiltered(ctx context.Context, userID uuid.UUID, filter repoInterfaces.TicketFilter, page, perPage int) ([]models.Ticket, int64, error) {
 	var list []models.Ticket
 	var total int64
-	q := r.db.WithContext(ctx).Model(&models.Ticket{}).Where("user_id = ?", userID)
+	if page < 1 {
+		page = 1
+	}
+	if perPage < 1 || perPage > 1000 {
+		perPage = 20
+	}
+	q := r.db.WithContext(ctx).Model(&models.Ticket{}).Where("tickets.user_id = ?", userID)
+	q = applyTicketFilter(q, filter)
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, fmt.Errorf("failed to count tickets: %w", err)
 	}
 	offset := (page - 1) * perPage
 	if err := q.Preload("TicketType").Preload("Event").
-		Order("created_at desc").
+		Order("tickets.created_at desc").
 		Limit(perPage).Offset(offset).
 		Find(&list).Error; err != nil {
 		return nil, 0, fmt.Errorf("failed to list tickets: %w", err)
@@ -86,20 +100,51 @@ func (r *ticketRepository) FindByUser(ctx context.Context, userID uuid.UUID, pag
 }
 
 func (r *ticketRepository) FindByEvent(ctx context.Context, eventID uuid.UUID, page, perPage int) ([]models.Ticket, int64, error) {
+	return r.FindByEventFiltered(ctx, eventID, repoInterfaces.TicketFilter{}, page, perPage)
+}
+
+func (r *ticketRepository) FindByEventFiltered(ctx context.Context, eventID uuid.UUID, filter repoInterfaces.TicketFilter, page, perPage int) ([]models.Ticket, int64, error) {
 	var list []models.Ticket
 	var total int64
-	q := r.db.WithContext(ctx).Model(&models.Ticket{}).Where("event_id = ?", eventID)
+	if page < 1 {
+		page = 1
+	}
+	if perPage < 1 || perPage > 1000 {
+		perPage = 20
+	}
+	q := r.db.WithContext(ctx).Model(&models.Ticket{}).Where("tickets.event_id = ?", eventID)
+	q = applyTicketFilter(q, filter)
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, fmt.Errorf("failed to count event tickets: %w", err)
 	}
 	offset := (page - 1) * perPage
-	if err := q.Preload("TicketType").
-		Order("created_at desc").
+	if err := q.Preload("TicketType").Preload("Event").
+		Order("tickets.created_at desc").
 		Limit(perPage).Offset(offset).
 		Find(&list).Error; err != nil {
 		return nil, 0, fmt.Errorf("failed to list event tickets: %w", err)
 	}
 	return list, total, nil
+}
+
+func applyTicketFilter(q *gorm.DB, filter repoInterfaces.TicketFilter) *gorm.DB {
+	if filter.Status != "" {
+		q = q.Where("tickets.status = ?", strings.TrimSpace(filter.Status))
+	}
+	if filter.Timeframe == "upcoming" || filter.Timeframe == "past" {
+		q = q.Joins("JOIN events ON events.id = tickets.event_id AND events.deleted_at IS NULL")
+		now := time.Now().UTC()
+		if filter.Timeframe == "upcoming" {
+			q = q.Where("events.end_at >= ?", now)
+		} else {
+			q = q.Where("events.end_at < ?", now)
+		}
+	}
+	if filter.Search != "" {
+		like := "%" + strings.TrimSpace(filter.Search) + "%"
+		q = q.Where("(LOWER(tickets.code) LIKE LOWER(?) OR LOWER(tickets.holder_name) LIKE LOWER(?) OR LOWER(tickets.holder_email) LIKE LOWER(?))", like, like, like)
+	}
+	return q
 }
 
 func (r *ticketRepository) Update(ctx context.Context, ticket *models.Ticket) error {

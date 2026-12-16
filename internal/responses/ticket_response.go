@@ -6,6 +6,25 @@ import (
 	"github.com/google/uuid"
 )
 
+type TicketEventBrief struct {
+	ID              uuid.UUID `json:"id"`
+	Title           string    `json:"title"`
+	Slug            string    `json:"slug"`
+	EventType       string    `json:"event_type"`
+	VenueName       string    `json:"venue_name,omitempty"`
+	VenueAddress    string    `json:"venue_address,omitempty"`
+	VenueCity       string    `json:"venue_city,omitempty"`
+	VenueCountry    string    `json:"venue_country,omitempty"`
+	VirtualURL      string    `json:"virtual_url,omitempty"`
+	VirtualPlatform string    `json:"virtual_platform,omitempty"`
+	BannerURL       string    `json:"banner_url,omitempty"`
+	ThumbnailURL    string    `json:"thumbnail_url,omitempty"`
+	StartAt         time.Time `json:"start_at"`
+	EndAt           time.Time `json:"end_at"`
+	Timezone        string    `json:"timezone"`
+	Status          string    `json:"status"`
+}
+
 type TicketResponse struct {
 	ID           uuid.UUID  `json:"id"`
 	OrderID      uuid.UUID  `json:"order_id"`
@@ -16,6 +35,11 @@ type TicketResponse struct {
 	UserID       uuid.UUID  `json:"user_id"`
 
 	Code string `json:"code"`
+
+	TicketTypeName string            `json:"ticket_type_name,omitempty"`
+	UnitPriceMinor int64             `json:"unit_price_minor,omitempty"`
+	Currency       string            `json:"currency,omitempty"`
+	Event          *TicketEventBrief `json:"event,omitempty"`
 
 	HolderName  string `json:"holder_name"`
 	HolderEmail string `json:"holder_email,omitempty"`

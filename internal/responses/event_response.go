@@ -72,25 +72,32 @@ type EventResponse struct {
 
 // EventSummaryResponse is the lighter payload for lists.
 type EventSummaryResponse struct {
-	ID           uuid.UUID `json:"id"`
-	Slug         string    `json:"slug"`
-	Title        string    `json:"title"`
-	Summary      string    `json:"summary,omitempty"`
-	ThumbnailURL string    `json:"thumbnail_url,omitempty"`
-	BannerURL    string    `json:"banner_url,omitempty"`
-	Category     string    `json:"category"`
-	EventType    string    `json:"event_type"`
-	VenueCity    string    `json:"venue_city,omitempty"`
-	VenueCountry string    `json:"venue_country,omitempty"`
-	Timezone     string    `json:"timezone"`
-	StartAt      time.Time `json:"start_at"`
-	EndAt        time.Time `json:"end_at"`
-	Status       string    `json:"status"`
-	Visibility   string    `json:"visibility"`
-	Currency     string    `json:"currency"`
-	IsFeatured   bool      `json:"is_featured"`
-	OrganizerID  uuid.UUID `json:"organizer_id"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID               uuid.UUID `json:"id"`
+	Slug             string    `json:"slug"`
+	Title            string    `json:"title"`
+	Summary          string    `json:"summary,omitempty"`
+	ThumbnailURL     string    `json:"thumbnail_url,omitempty"`
+	BannerURL        string    `json:"banner_url,omitempty"`
+	Category         string    `json:"category"`
+	EventType        string    `json:"event_type"`
+	VenueName        string    `json:"venue_name,omitempty"`
+	VenueCity        string    `json:"venue_city,omitempty"`
+	VenueState       string    `json:"venue_state,omitempty"`
+	VenueCountry     string    `json:"venue_country,omitempty"`
+	Timezone         string    `json:"timezone"`
+	StartAt          time.Time `json:"start_at"`
+	EndAt            time.Time `json:"end_at"`
+	Status           string    `json:"status"`
+	Visibility       string    `json:"visibility"`
+	Currency         string    `json:"currency"`
+	IsFeatured       bool      `json:"is_featured"`
+	MinPriceMinor    *int64    `json:"min_price_minor,omitempty"`
+	MaxPriceMinor    *int64    `json:"max_price_minor,omitempty"`
+	HasFreeTickets   bool      `json:"has_free_tickets"`
+	TicketsRemaining int       `json:"tickets_remaining"`
+	IsFollowing      bool      `json:"is_following"`
+	OrganizerID      uuid.UUID `json:"organizer_id"`
+	CreatedAt        time.Time `json:"created_at"`
 }
 
 type EventOrganizerBrief struct {

@@ -4,7 +4,6 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 
 	"github.com/1kulture/1kulture-backend/internal/requests"
 	"github.com/1kulture/1kulture-backend/internal/services/interfaces"
@@ -26,7 +25,7 @@ func NewCurrencyController(cs interfaces.CurrencyService) *CurrencyController {
 // CreateCurrency godoc
 // @Summary Create a currency
 // @Description Admin only. Adds a new currency and optionally enables it.
-// @Tags admin-currencies
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -41,19 +40,17 @@ func NewCurrencyController(cs interfaces.CurrencyService) *CurrencyController {
 // @Router /admin/currencies [post]
 func (c *CurrencyController) Create(ctx *gin.Context) {
 	var req requests.CreateCurrencyRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	actorID := ctx.MustGet("user_id").(uuid.UUID)
 	res, err := c.currencyService.Create(ctx.Request.Context(), actorID, &req)
 	if err != nil {
 		logger.WithRequest(ctx).Error("CreateCurrency failed: ", err)
-		response.Conflict(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Created(ctx, "Currency created successfully", res)
@@ -62,7 +59,7 @@ func (c *CurrencyController) Create(ctx *gin.Context) {
 // ListCurrencies godoc
 // @Summary List currencies (admin)
 // @Description Admin only. Lists all currencies, optionally filtered to enabled only.
-// @Tags admin-currencies
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -85,7 +82,7 @@ func (c *CurrencyController) ListAdmin(ctx *gin.Context) {
 // ListEnabledCurrencies godoc
 // @Summary List enabled currencies (public)
 // @Description Public list of currencies enabled by the platform.
-// @Tags currencies
+// @Tags 02 · Discover & Filter
 // @Accept json
 // @Produce json
 // @Success 200 {array} responses.CurrencyResponse "Enabled currencies"
@@ -103,7 +100,7 @@ func (c *CurrencyController) ListEnabled(ctx *gin.Context) {
 // UpdateCurrency godoc
 // @Summary Update a currency
 // @Description Admin only.
-// @Tags admin-currencies
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -143,7 +140,7 @@ func (c *CurrencyController) Update(ctx *gin.Context) {
 // SetDefaultCurrency godoc
 // @Summary Set default currency
 // @Description Admin only. Sets the platform default currency.
-// @Tags admin-currencies
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -166,7 +163,7 @@ func (c *CurrencyController) SetDefault(ctx *gin.Context) {
 // RequestCurrency godoc
 // @Summary Request a currency
 // @Description Event Manager or Vendor requests a new currency to be enabled.
-// @Tags currency-requests
+// @Tags 06 · Host Onboarding & Dashboard
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -180,18 +177,16 @@ func (c *CurrencyController) SetDefault(ctx *gin.Context) {
 // @Router /currency-requests [post]
 func (c *CurrencyController) RequestCurrency(ctx *gin.Context) {
 	var req requests.RequestCurrencyRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	actorID := ctx.MustGet("user_id").(uuid.UUID)
 	res, err := c.currencyService.RequestCurrency(ctx.Request.Context(), actorID, &req)
 	if err != nil {
-		response.Conflict(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Created(ctx, "Currency request submitted", res)
@@ -200,7 +195,7 @@ func (c *CurrencyController) RequestCurrency(ctx *gin.Context) {
 // ListMyCurrencyRequests godoc
 // @Summary List my currency requests
 // @Description List current user's currency requests.
-// @Tags currency-requests
+// @Tags 06 · Host Onboarding & Dashboard
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -211,12 +206,14 @@ func (c *CurrencyController) RequestCurrency(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /currency-requests/me [get]
 func (c *CurrencyController) ListMyRequests(ctx *gin.Context) {
-	page, _ := strconv.Atoi(ctx.DefaultQuery("page", "1"))
-	perPage, _ := strconv.Atoi(ctx.DefaultQuery("per_page", "20"))
-	actorID := ctx.MustGet("user_id").(uuid.UUID)
+	page, perPage := parsePagination(ctx, 20)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	list, total, err := c.currencyService.ListMyRequests(ctx.Request.Context(), actorID, page, perPage)
 	if err != nil {
-		response.InternalServerError(ctx, "Failed to list requests")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Paginated(ctx, "Currency requests retrieved successfully", list, page, perPage, total)
@@ -225,7 +222,7 @@ func (c *CurrencyController) ListMyRequests(ctx *gin.Context) {
 // ListAllCurrencyRequests godoc
 // @Summary List all currency requests
 // @Description Admin only.
-// @Tags admin-currency-requests
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -239,11 +236,10 @@ func (c *CurrencyController) ListMyRequests(ctx *gin.Context) {
 // @Router /admin/currency-requests [get]
 func (c *CurrencyController) ListAllRequests(ctx *gin.Context) {
 	status := ctx.Query("status")
-	page, _ := strconv.Atoi(ctx.DefaultQuery("page", "1"))
-	perPage, _ := strconv.Atoi(ctx.DefaultQuery("per_page", "20"))
+	page, perPage := parsePagination(ctx, 20)
 	list, total, err := c.currencyService.ListRequests(ctx.Request.Context(), status, page, perPage)
 	if err != nil {
-		response.InternalServerError(ctx, "Failed to list requests")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Paginated(ctx, "Currency requests retrieved successfully", list, page, perPage, total)
@@ -252,7 +248,7 @@ func (c *CurrencyController) ListAllRequests(ctx *gin.Context) {
 // ReviewCurrencyRequest godoc
 // @Summary Review a currency request
 // @Description Admin only. Approve or reject a currency request.
-// @Tags admin-currency-requests
+// @Tags 14 · Admin Configuration
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -267,24 +263,21 @@ func (c *CurrencyController) ListAllRequests(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /admin/currency-requests/{id}/review [post]
 func (c *CurrencyController) ReviewRequest(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid request id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "request")
+	if !ok {
 		return
 	}
 	var req requests.ReviewCurrencyRequestRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	actorID := ctx.MustGet("user_id").(uuid.UUID)
 	res, err := c.currencyService.ReviewRequest(ctx.Request.Context(), actorID, id, &req)
 	if err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Currency request reviewed", res)

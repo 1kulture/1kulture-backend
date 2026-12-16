@@ -87,26 +87,37 @@ func (r *eventRepository) List(ctx context.Context, filter interfaces.EventListF
 		q = q.Where("organizer_id = ?", *filter.OrganizerID)
 	}
 	if filter.Category != "" {
-		q = q.Where("category = ?", filter.Category)
+		q = q.Where("LOWER(category) = LOWER(?)", filter.Category)
 	}
 	if filter.City != "" {
 		q = q.Where("LOWER(venue_city) = LOWER(?)", filter.City)
+	}
+	if filter.VenueState != "" {
+		q = q.Where("LOWER(venue_state) = LOWER(?)", filter.VenueState)
 	}
 	if filter.Country != "" {
 		q = q.Where("LOWER(venue_country) = LOWER(?)", filter.Country)
 	}
 	if filter.Status != "" {
 		q = q.Where("status = ?", filter.Status)
-	} else {
+	} else if !filter.IncludeAllStatuses {
 		// default: only show published for public listings
 		q = q.Where("status = ?", string(models.EventStatusPublished))
+	}
+	if filter.PublicOnly {
+		q = q.Where("visibility = ?", string(models.EventVisibilityPublic))
 	}
 	if filter.EventType != "" {
 		q = q.Where("event_type = ?", filter.EventType)
 	}
+	if filter.PriceType == "free" {
+		q = q.Where("EXISTS (SELECT 1 FROM ticket_types tt WHERE tt.event_id = events.id AND tt.is_active = true AND tt.is_hidden = false AND tt.price_minor = 0 AND tt.deleted_at IS NULL)")
+	} else if filter.PriceType == "paid" {
+		q = q.Where("EXISTS (SELECT 1 FROM ticket_types tt WHERE tt.event_id = events.id AND tt.is_active = true AND tt.is_hidden = false AND tt.price_minor > 0 AND tt.deleted_at IS NULL)")
+	}
 	if filter.Search != "" {
 		like := "%" + filter.Search + "%"
-		q = q.Where("(LOWER(title) LIKE LOWER(?) OR LOWER(summary) LIKE LOWER(?))", like, like)
+		q = q.Where("(LOWER(title) LIKE LOWER(?) OR LOWER(summary) LIKE LOWER(?) OR LOWER(venue_city) LIKE LOWER(?))", like, like, like)
 	}
 	if filter.StartFrom != nil {
 		q = q.Where("start_at >= ?", *filter.StartFrom)

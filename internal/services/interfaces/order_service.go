@@ -16,6 +16,12 @@ type OrderService interface {
 	// InitializePayment creates a provider transaction for a pending order.
 	InitializePayment(ctx context.Context, userID, orderID uuid.UUID, req *requests.InitializePaymentRequest) (*responses.InitializePaymentResponse, error)
 
+	// VerifyPayment verifies payment status with the provider and fulfills pending orders idempotently.
+	VerifyPayment(ctx context.Context, viewerID, orderID uuid.UUID) (*responses.OrderResponse, error)
+
+	// CancelOrder cancels an unpaid pending order and releases reserved ticket inventory.
+	CancelOrder(ctx context.Context, actorID, orderID uuid.UUID) (*responses.OrderResponse, error)
+
 	// HandleWebhook processes a provider callback (paystack currently).
 	// rawBody must be the exact bytes; signature comes from the provider header.
 	HandleWebhook(ctx context.Context, provider string, rawBody []byte, signature string) error

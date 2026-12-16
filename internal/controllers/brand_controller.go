@@ -26,7 +26,7 @@ func NewBrandController(s serviceInterfaces.BrandProfileService) *BrandControlle
 // CreateBrandProfile godoc
 // @Summary Create brand profile
 // @Description Create the brand profile for the authenticated user. Assigns the "brand" role.
-// @Tags brands
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -60,7 +60,7 @@ func (c *BrandController) Create(ctx *gin.Context) {
 
 // GetMyBrandProfile godoc
 // @Summary Get my brand profile
-// @Tags brands
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -81,7 +81,7 @@ func (c *BrandController) GetMine(ctx *gin.Context) {
 
 // UpdateMyBrandProfile godoc
 // @Summary Update my brand profile
-// @Tags brands
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -115,7 +115,7 @@ func (c *BrandController) UpdateMine(ctx *gin.Context) {
 // GetBrandProfileByID godoc
 // @Summary Get a brand profile by ID
 // @Description Organizers can view brand profiles when evaluating partnership requests.
-// @Tags brands
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -143,7 +143,7 @@ func (c *BrandController) GetByID(ctx *gin.Context) {
 // ListBrandProfiles godoc
 // @Summary List brand profiles
 // @Description Browse brands. Filters: industry, location.
-// @Tags brands
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth

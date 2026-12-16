@@ -1,7 +1,7 @@
 package controllers
 
 import (
-	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -30,40 +30,14 @@ func NewEventController(eventService serviceInterfaces.EventService,
 	}
 }
 
-// viewerIDFromCtx returns the authenticated user's ID from context, or nil.
-func viewerIDFromCtx(ctx *gin.Context) *uuid.UUID {
-	v, ok := ctx.Get("user_id")
-	if !ok {
-		return nil
-	}
-	id, ok := v.(uuid.UUID)
-	if !ok {
-		return nil
-	}
-	return &id
-}
-
-// actorIDFromCtx returns the authenticated user's ID and true, or uuid.Nil and false.
-func actorIDFromCtx(ctx *gin.Context) (uuid.UUID, bool) {
-	v, ok := ctx.Get("user_id")
-	if !ok {
-		return uuid.Nil, false
-	}
-	id, ok := v.(uuid.UUID)
-	if !ok {
-		return uuid.Nil, false
-	}
-	return id, true
-}
-
 // ----------------------------------------------------------
 // CRUD
 // ----------------------------------------------------------
 
 // CreateEvent godoc
-// @Summary Create event
-// @Description Create a draft event. Requires EventManager role.
-// @Tags events
+// @Summary [Step 1] Create event draft (in_person / virtual / hybrid)
+// @Description Screen: C01 Create Event. Creates a draft event (supports physical venues, virtual/meeting_type platforms like Google Meet / Zoom / Teams / Telegram / YouTube, or hybrid). Requires EventManager role. Next: add sessions via POST /events/{id}/occurrences or ticket tiers via POST /events/{id}/ticket-types, then publish via POST /events/{id}/publish.
+// @Tags 07 · Host Event Setup & Lifecycle
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -99,96 +73,233 @@ func (c *EventController) Create(ctx *gin.Context) {
 }
 
 // ListEvents godoc
-// @Summary List events
-// @Description Public listing. Supports filters. Pass `personalized=true` (with a valid token) to filter by the user's saved interests.
-// @Tags events
+// @Summary [Step 1] Discover, search & filter public events
+// @Description Screen: Discover / Home Desktop & Location/Filter Modal. Public listing of published public events with min/max ticket price, free-ticket flag, remaining tickets, and follow status. Supports category, state, city, country, event_type (in_person|virtual|hybrid plus aliases physical|online), price_type (free|paid), search, date range, featured=true, and personalized=true (with JWT). Next: open Event Details via GET /events/{id} or GET /events/slug/{slug}.
+// @Tags 02 · Discover & Filter
 // @Accept json
 // @Produce json
 // @Param category query string false "Category slug (e.g. concerts, tech-events)"
-// @Param city query string false "City"
-// @Param country query string false "Country"
-// @Param event_type query string false "in_person | virtual | hybrid"
-// @Param search query string false "Search title/summary"
-// @Param organizer_id query string false "Organizer ID"
-// @Param status query string false "Status"
-// @Param start_from query string false "RFC3339 start filter"
-// @Param start_to query string false "RFC3339 end filter"
-// @Param personalized query bool false "Filter by user's saved interests (requires auth)"
-// @Param page query int false "Page"
-// @Param per_page query int false "Per page"
+// @Param state query string false "Venue state (e.g. Cross River, Akwa Ibom, Abuja)"
+// @Param city query string false "Venue city (e.g. Calabar, Uyo, Lagos)"
+// @Param country query string false "Venue country"
+// @Param event_type query string false "in_person | virtual | hybrid (aliases: physical, online)"
+// @Param price_type query string false "free | paid"
+// @Param featured query bool false "Only featured events (true | false)"
+// @Param search query string false "Search title, summary, or city"
+// @Param organizer_id query string false "Organizer ID (with matching JWT to include own drafts)"
+// @Param status query string false "Status filter (public requests default to published)"
+// @Param start_from query string false "RFC3339 minimum start timestamp"
+// @Param start_to query string false "RFC3339 maximum start timestamp"
+// @Param personalized query bool false "Filter by authenticated user's saved interests"
+// @Param page query int false "Page" default(1)
+// @Param per_page query int false "Items per page (1-100)" default(20)
 // @Success 200 {array} responses.EventSummaryResponse "Events"
+// @Failure 422 {object} responses.ErrorResponse "Invalid filter value"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events [get]
 func (c *EventController) List(ctx *gin.Context) {
-	page, _ := strconv.Atoi(ctx.DefaultQuery("page", "1"))
-	perPage, _ := strconv.Atoi(ctx.DefaultQuery("per_page", "20"))
+	page, perPage := parsePagination(ctx, 20)
 
-	filter := repoInterfaces.EventListFilter{
-		Category:  ctx.Query("category"),
-		City:      ctx.Query("city"),
-		Country:   ctx.Query("country"),
-		EventType: ctx.Query("event_type"),
-		Search:    ctx.Query("search"),
-		Status:    ctx.Query("status"),
-		Page:      page,
-		PerPage:   perPage,
+	eventType := strings.ToLower(strings.TrimSpace(ctx.Query("event_type")))
+	switch eventType {
+	case "physical":
+		eventType = "in_person"
+	case "online":
+		eventType = "virtual"
+	case "", "in_person", "virtual", "hybrid":
+	default:
+		response.ValidationError(ctx, validator.ValidationErrors{{
+			Field:   "event_type",
+			Message: "event_type must be one of: in_person, virtual, hybrid (aliases: physical, online)",
+			Tag:     "oneof",
+			Value:   eventType,
+		}})
+		return
 	}
 
-	if v := ctx.Query("organizer_id"); v != "" {
+	priceType := strings.ToLower(strings.TrimSpace(ctx.Query("price_type")))
+	if priceType != "" && priceType != "free" && priceType != "paid" {
+		response.ValidationError(ctx, validator.ValidationErrors{{
+			Field:   "price_type",
+			Message: "price_type must be one of: free, paid",
+			Tag:     "oneof",
+			Value:   priceType,
+		}})
+		return
+	}
+
+	status := strings.ToLower(strings.TrimSpace(ctx.Query("status")))
+	if status != "" && status != "draft" && status != "published" && status != "postponed" && status != "cancelled" && status != "completed" && status != "archived" {
+		response.ValidationError(ctx, validator.ValidationErrors{{
+			Field:   "status",
+			Message: "status must be one of: draft, published, postponed, cancelled, completed, archived",
+			Tag:     "oneof",
+			Value:   status,
+		}})
+		return
+	}
+
+	filter := repoInterfaces.EventListFilter{
+		Category:   strings.TrimSpace(ctx.Query("category")),
+		City:       strings.TrimSpace(ctx.Query("city")),
+		VenueState: strings.TrimSpace(ctx.Query("state")),
+		Country:    strings.TrimSpace(ctx.Query("country")),
+		EventType:  eventType,
+		PriceType:  priceType,
+		Search:     strings.TrimSpace(ctx.Query("search")),
+		Status:     status,
+		Page:       page,
+		PerPage:    perPage,
+	}
+
+	if featuredStr := strings.ToLower(strings.TrimSpace(ctx.Query("featured"))); featuredStr != "" {
+		if featuredStr == "true" {
+			v := true
+			filter.Featured = &v
+		} else if featuredStr == "false" {
+			v := false
+			filter.Featured = &v
+		} else {
+			response.ValidationError(ctx, validator.ValidationErrors{{
+				Field:   "featured",
+				Message: "featured must be true or false",
+				Tag:     "boolean",
+				Value:   featuredStr,
+			}})
+			return
+		}
+	}
+
+	if v := strings.TrimSpace(ctx.Query("organizer_id")); v != "" {
 		id, err := uuid.Parse(v)
 		if err != nil {
-			response.BadRequest(ctx, "Invalid organizer_id", nil)
+			response.ValidationError(ctx, validator.ValidationErrors{{
+				Field:   "organizer_id",
+				Message: "organizer_id must be a valid UUID",
+				Tag:     "uuid",
+				Value:   v,
+			}})
 			return
 		}
 		filter.OrganizerID = &id
 	}
 
-	if v := ctx.Query("start_from"); v != "" {
+	if v := strings.TrimSpace(ctx.Query("start_from")); v != "" {
 		t, err := time.Parse(time.RFC3339, v)
 		if err != nil {
-			response.BadRequest(ctx, "Invalid start_from", nil)
+			response.ValidationError(ctx, validator.ValidationErrors{{
+				Field:   "start_from",
+				Message: "start_from must be an ISO-8601 / RFC3339 timestamp (e.g. 2026-12-20T00:00:00Z)",
+				Tag:     "datetime",
+				Value:   v,
+			}})
 			return
 		}
 		filter.StartFrom = &t
 	}
 
-	if v := ctx.Query("start_to"); v != "" {
+	if v := strings.TrimSpace(ctx.Query("start_to")); v != "" {
 		t, err := time.Parse(time.RFC3339, v)
 		if err != nil {
-			response.BadRequest(ctx, "Invalid start_to", nil)
+			response.ValidationError(ctx, validator.ValidationErrors{{
+				Field:   "start_to",
+				Message: "start_to must be an ISO-8601 / RFC3339 timestamp (e.g. 2026-12-31T23:59:59Z)",
+				Tag:     "datetime",
+				Value:   v,
+			}})
 			return
 		}
 		filter.StartTo = &t
 	}
 
-	// Personalization: if requested and user is authenticated and has saved interests,
-	// override the category filter with the user's first interest.
 	viewerID := viewerIDFromCtx(ctx)
 	personalized := ctx.DefaultQuery("personalized", "false") == "true"
 	if personalized && viewerID != nil {
 		slugs, err := c.interestService.GetInterestSlugs(ctx.Request.Context(), *viewerID)
-		if err == nil && len(slugs) > 0 {
-			// If caller didn't explicitly pass a category, use the user's first interest.
-			// If they did pass one, respect it (explicit over implicit).
-			if filter.Category == "" {
-				filter.Category = slugs[0]
-			}
+		if err == nil && len(slugs) > 0 && filter.Category == "" {
+			filter.Category = slugs[0]
 		}
 	}
 
 	list, total, err := c.eventService.List(ctx.Request.Context(), filter, viewerID)
 	if err != nil {
 		logger.WithRequest(ctx).Error("ListEvents failed: ", err)
-		response.InternalServerError(ctx, "Failed to list events")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Paginated(ctx, "Events retrieved successfully", list, page, perPage, total)
 }
 
+// ListMyEvents godoc
+// @Summary [Step 5] List all my hosted events (drafts, published, completed)
+// @Description Screen: Host > Events. Lists all events organized by the authenticated user across statuses with ticket pricing and remaining capacity summary. Next: create via POST /events or manage tickets via POST /events/{id}/ticket-types.
+// @Tags 06 · Host Onboarding & Dashboard
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param status query string false "Filter by status (draft | published | postponed | cancelled | completed | archived)"
+// @Param page query int false "Page" default(1)
+// @Param per_page query int false "Items per page (1-100)" default(20)
+// @Success 200 {array} responses.EventSummaryResponse "Host events"
+// @Failure 401 {object} responses.ErrorResponse "Unauthorized"
+// @Failure 422 {object} responses.ErrorResponse "Invalid status filter"
+// @Failure 500 {object} responses.ErrorResponse "Internal server error"
+// @Router /events/me [get]
+func (c *EventController) ListMine(ctx *gin.Context) {
+	actorID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
+	page, perPage := parsePagination(ctx, 20)
+	status := strings.ToLower(strings.TrimSpace(ctx.Query("status")))
+	if status != "" && status != "draft" && status != "published" && status != "postponed" && status != "cancelled" && status != "completed" && status != "archived" {
+		response.ValidationError(ctx, validator.ValidationErrors{{
+			Field:   "status",
+			Message: "status must be one of: draft, published, postponed, cancelled, completed, archived",
+			Tag:     "oneof",
+			Value:   status,
+		}})
+		return
+	}
+	list, total, err := c.eventService.ListMyEvents(ctx.Request.Context(), actorID, status, page, perPage)
+	if err != nil {
+		handleDomainError(ctx, err)
+		return
+	}
+	response.Paginated(ctx, "Your events retrieved successfully", list, page, perPage, total)
+}
+
+// ListSavedEvents godoc
+// @Summary [Step 4] List my saved / followed events
+// @Description Screen: Saved Events. Lists events bookmarked/followed by the signed-in user via POST /events/{id}/follow.
+// @Tags 03 · Event Details & Saved
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param page query int false "Page" default(1)
+// @Param per_page query int false "Items per page (1-100)" default(20)
+// @Success 200 {array} responses.EventSummaryResponse "Saved events"
+// @Failure 401 {object} responses.ErrorResponse "Unauthorized"
+// @Failure 500 {object} responses.ErrorResponse "Internal server error"
+// @Router /events/saved [get]
+func (c *EventController) ListSaved(ctx *gin.Context) {
+	userID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
+	page, perPage := parsePagination(ctx, 20)
+	list, total, err := c.eventService.ListSavedEvents(ctx.Request.Context(), userID, page, perPage)
+	if err != nil {
+		handleDomainError(ctx, err)
+		return
+	}
+	response.Paginated(ctx, "Saved events retrieved successfully", list, page, perPage, total)
+}
+
 // GetEvent godoc
-// @Summary Get event by ID
-// @Description Public if published; otherwise requires organizer access.
-// @Tags events
+// @Summary [Step 1] Get full event details by ID
+// @Description Screen: Event Details Page. Returns full description, venue/virtual meeting details, occurrences, co-organizers, and follow status (public if published; organizer-only if draft). Next: load ticket tiers via GET /events/{id}/ticket-types.
+// @Tags 03 · Event Details & Saved
 // @Accept json
 // @Produce json
 // @Param id path string true "Event ID"
@@ -212,9 +323,9 @@ func (c *EventController) GetByID(ctx *gin.Context) {
 }
 
 // GetEventBySlug godoc
-// @Summary Get event by slug
-// @Description Public if published; otherwise requires organizer access.
-// @Tags events
+// @Summary [Step 1b] Get full event details by slug
+// @Description Screen: Event Details URL Route (/events/slug/{slug}). Next: load ticket tiers via GET /events/{id}/ticket-types.
+// @Tags 03 · Event Details & Saved
 // @Accept json
 // @Produce json
 // @Param slug path string true "Event slug"
@@ -233,9 +344,9 @@ func (c *EventController) GetBySlug(ctx *gin.Context) {
 }
 
 // UpdateEvent godoc
-// @Summary Update event
-// @Description Organizer/co-organizer only.
-// @Tags events
+// @Summary [Step 2] Update draft/published event details
+// @Description Screen: Host > Edit Event. Updates title, venue, virtual platform/URL, schedule, refund policy, or visibility.
+// @Tags 07 · Host Event Setup & Lifecycle
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -282,9 +393,9 @@ func (c *EventController) Update(ctx *gin.Context) {
 }
 
 // DeleteEvent godoc
-// @Summary Delete event
-// @Description Owner only.
-// @Tags events
+// @Summary [Step 12] Delete event
+// @Description Screen: Host > Event Settings. Soft-deletes an event owned by the authenticated organizer.
+// @Tags 07 · Host Event Setup & Lifecycle
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -322,9 +433,9 @@ func (c *EventController) Delete(ctx *gin.Context) {
 // ----------------------------------------------------------
 
 // PublishEvent godoc
-// @Summary Publish event
-// @Description Organizer/co-organizer only.
-// @Tags events
+// @Summary [Step 6] Publish event live for ticket sales
+// @Description Screen: Host > Create Event > Publish. Makes the event live and purchasable (make sure at least one ticket tier exists via POST /events/{id}/ticket-types first).
+// @Tags 07 · Host Event Setup & Lifecycle
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -355,9 +466,9 @@ func (c *EventController) Publish(ctx *gin.Context) {
 }
 
 // UnpublishEvent godoc
-// @Summary Unpublish event
-// @Description Organizer/co-organizer only.
-// @Tags events
+// @Summary [Step 7] Unpublish event back to draft
+// @Description Screen: Host > Event Settings. Moves event back to draft and pauses public ticket discovery.
+// @Tags 07 · Host Event Setup & Lifecycle
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -388,9 +499,9 @@ func (c *EventController) Unpublish(ctx *gin.Context) {
 }
 
 // CancelEvent godoc
-// @Summary Cancel event
-// @Description Organizer/co-organizer only.
-// @Tags events
+// @Summary [Step 9] Cancel event
+// @Description Screen: Host > Event Settings > Cancel Event. Cancels the event with an organizer-provided reason.
+// @Tags 07 · Host Event Setup & Lifecycle
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -432,9 +543,9 @@ func (c *EventController) Cancel(ctx *gin.Context) {
 }
 
 // PostponeEvent godoc
-// @Summary Postpone event
-// @Description Organizer/co-organizer only.
-// @Tags events
+// @Summary [Step 8] Postpone event to new dates
+// @Description Screen: Host > Event Settings > Postpone Event. Updates event dates and sets status to postponed.
+// @Tags 07 · Host Event Setup & Lifecycle
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -480,9 +591,9 @@ func (c *EventController) Postpone(ctx *gin.Context) {
 // ----------------------------------------------------------
 
 // AddOccurrence godoc
-// @Summary Add occurrence
-// @Description Organizer/co-organizer only.
-// @Tags events
+// @Summary [Step 3] Add multi-day/session occurrence to event
+// @Description Screen: Host > Create Event > Sessions. Adds a session date/venue/virtual link to an event.
+// @Tags 07 · Host Event Setup & Lifecycle
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -520,8 +631,9 @@ func (c *EventController) AddOccurrence(ctx *gin.Context) {
 }
 
 // ListOccurrences godoc
-// @Summary List occurrences
-// @Tags events
+// @Summary [Step 1c] List event sessions / occurrences
+// @Description Screen: Event Details > Sessions. Public list of sessions for a multi-session event.
+// @Tags 03 · Event Details & Saved
 // @Accept json
 // @Produce json
 // @Param id path string true "Event ID"
@@ -544,9 +656,9 @@ func (c *EventController) ListOccurrences(ctx *gin.Context) {
 }
 
 // UpdateOccurrence godoc
-// @Summary Update occurrence
-// @Description Organizer/co-organizer only.
-// @Tags events
+// @Summary [Step 3b] Update event occurrence
+// @Description Screen: Host > Edit Event > Sessions. Updates a scheduled session.
+// @Tags 07 · Host Event Setup & Lifecycle
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -590,9 +702,9 @@ func (c *EventController) UpdateOccurrence(ctx *gin.Context) {
 }
 
 // DeleteOccurrence godoc
-// @Summary Delete occurrence
-// @Description Organizer/co-organizer only.
-// @Tags events
+// @Summary [Step 3c] Delete event occurrence
+// @Description Screen: Host > Edit Event > Sessions. Removes a session from an event.
+// @Tags 07 · Host Event Setup & Lifecycle
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -628,9 +740,9 @@ func (c *EventController) DeleteOccurrence(ctx *gin.Context) {
 // ----------------------------------------------------------
 
 // AddCoOrganizer godoc
-// @Summary Add co-organizer
-// @Description Owner only.
-// @Tags events
+// @Summary [Step 4] Add co-organizer to event team
+// @Description Screen: Host > Event Team. Grants co-organizer management permissions to another user.
+// @Tags 07 · Host Event Setup & Lifecycle
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -668,8 +780,9 @@ func (c *EventController) AddCoOrganizer(ctx *gin.Context) {
 }
 
 // ListCoOrganizers godoc
-// @Summary List co-organizers
-// @Tags events
+// @Summary [Step 4b] List event co-organizers
+// @Description Screen: Host > Event Team. Lists assigned co-organizers.
+// @Tags 07 · Host Event Setup & Lifecycle
 // @Accept json
 // @Produce json
 // @Param id path string true "Event ID"
@@ -692,9 +805,9 @@ func (c *EventController) ListCoOrganizers(ctx *gin.Context) {
 }
 
 // RemoveCoOrganizer godoc
-// @Summary Remove co-organizer
-// @Description Owner only.
-// @Tags events
+// @Summary [Step 4c] Remove co-organizer
+// @Description Screen: Host > Event Team. Revokes co-organizer access.
+// @Tags 07 · Host Event Setup & Lifecycle
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -730,9 +843,9 @@ func (c *EventController) RemoveCoOrganizer(ctx *gin.Context) {
 // ----------------------------------------------------------
 
 // AddStaff godoc
-// @Summary Add staff
-// @Description Organizer/co-organizer only.
-// @Tags events
+// @Summary [Step 5] Add gate / check-in staff to event
+// @Description Screen: Host > Event Team > Gate Staff. Assigns a staff user permitted to scan and check in tickets.
+// @Tags 07 · Host Event Setup & Lifecycle
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -770,8 +883,9 @@ func (c *EventController) AddStaff(ctx *gin.Context) {
 }
 
 // ListStaff godoc
-// @Summary List staff
-// @Tags events
+// @Summary [Step 5b] List event gate staff
+// @Description Screen: Host > Event Team > Gate Staff. Lists assigned gate scanners.
+// @Tags 07 · Host Event Setup & Lifecycle
 // @Accept json
 // @Produce json
 // @Param id path string true "Event ID"
@@ -794,9 +908,9 @@ func (c *EventController) ListStaff(ctx *gin.Context) {
 }
 
 // RemoveStaff godoc
-// @Summary Remove staff
-// @Description Organizer/co-organizer only.
-// @Tags events
+// @Summary [Step 5c] Remove gate / check-in staff
+// @Description Screen: Host > Event Team > Gate Staff. Removes a staff user's scanner permission.
+// @Tags 07 · Host Event Setup & Lifecycle
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -832,8 +946,9 @@ func (c *EventController) RemoveStaff(ctx *gin.Context) {
 // ----------------------------------------------------------
 
 // FollowEvent godoc
-// @Summary Follow event
-// @Tags events
+// @Summary [Step 3] Save / follow an event
+// @Description Screen: Event Details / Discover Card Bookmark. Adds an event to the user's Saved Events list (GET /events/saved).
+// @Tags 03 · Event Details & Saved
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -858,8 +973,9 @@ func (c *EventController) FollowEvent(ctx *gin.Context) {
 }
 
 // UnfollowEvent godoc
-// @Summary Unfollow event
-// @Tags events
+// @Summary [Step 3b] Unsave / unfollow an event
+// @Description Screen: Event Details / Saved Events. Removes an event from Saved Events.
+// @Tags 03 · Event Details & Saved
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -884,9 +1000,9 @@ func (c *EventController) UnfollowEvent(ctx *gin.Context) {
 }
 
 // ListEventFollowers godoc
-// @Summary List event followers
-// @Description Organizer/co-organizer only.
-// @Tags events
+// @Summary [Step 4] List followers / saved audience for an event
+// @Description Screen: Host > Event Audience. Organizer/co-organizer views users who saved/followed the event.
+// @Tags 09 · Host Orders & Guest List
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -900,29 +1016,27 @@ func (c *EventController) UnfollowEvent(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/followers [get]
 func (c *EventController) ListEventFollowers(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
-	page, _ := strconv.Atoi(ctx.DefaultQuery("page", "1"))
-	perPage, _ := strconv.Atoi(ctx.DefaultQuery("per_page", "20"))
-	actorID, _ := actorIDFromCtx(ctx)
+	page, perPage := parsePagination(ctx, 20)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	list, total, err := c.eventService.ListEventFollowers(ctx.Request.Context(), actorID, id, page, perPage)
 	if err != nil {
-		if err.Error() == "forbidden" {
-			response.Forbidden(ctx, "You cannot view followers for this event")
-			return
-		}
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Paginated(ctx, "Followers retrieved successfully", list, page, perPage, total)
 }
 
 // FollowOrganizer godoc
-// @Summary Follow organizer
-// @Tags events
+// @Summary [Step 5] Follow event organizer
+// @Description Screen: Event Details > Organizer Profile. Subscribes to new events from this organizer.
+// @Tags 03 · Event Details & Saved
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -947,8 +1061,9 @@ func (c *EventController) FollowOrganizer(ctx *gin.Context) {
 }
 
 // UnfollowOrganizer godoc
-// @Summary Unfollow organizer
-// @Tags events
+// @Summary [Step 5b] Unfollow event organizer
+// @Description Screen: Event Details > Organizer Profile. Unsubscribes from organizer updates.
+// @Tags 03 · Event Details & Saved
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -977,9 +1092,9 @@ func (c *EventController) UnfollowOrganizer(ctx *gin.Context) {
 // ----------------------------------------------------------
 
 // RecordShare godoc
-// @Summary Record event share
-// @Description Public endpoint (optional auth). Records a share for analytics.
-// @Tags events
+// @Summary [Step 7] Track event share link
+// @Description Screen: Event Details > Share Modal. Records a share action (optional auth) for analytics and returns share link metadata.
+// @Tags 03 · Event Details & Saved
 // @Accept json
 // @Produce json
 // @Param id path string true "Event ID"

@@ -27,6 +27,7 @@ type orderService struct {
 	ttRepo         repoInterfaces.TicketTypeRepository
 	eventRepo      repoInterfaces.EventRepository
 	coOrgRepo      repoInterfaces.EventCoOrganizerRepository
+	userRepo       repoInterfaces.UserRepository
 	promoRepo      repoInterfaces.PromoCodeRepository
 	redemptionRepo repoInterfaces.PromoCodeRedemptionRepository
 	txnRepo        repoInterfaces.PaymentTransactionRepository
@@ -45,6 +46,7 @@ func NewOrderService(
 	ttRepo repoInterfaces.TicketTypeRepository,
 	eventRepo repoInterfaces.EventRepository,
 	coOrgRepo repoInterfaces.EventCoOrganizerRepository,
+	userRepo repoInterfaces.UserRepository,
 	promoRepo repoInterfaces.PromoCodeRepository,
 	redemptionRepo repoInterfaces.PromoCodeRedemptionRepository,
 	txnRepo repoInterfaces.PaymentTransactionRepository,
@@ -62,6 +64,7 @@ func NewOrderService(
 		ttRepo:         ttRepo,
 		eventRepo:      eventRepo,
 		coOrgRepo:      coOrgRepo,
+		userRepo:       userRepo,
 		promoRepo:      promoRepo,
 		redemptionRepo: redemptionRepo,
 		txnRepo:        txnRepo,
@@ -77,9 +80,9 @@ func NewOrderService(
 // ---------- CreateOrder ----------
 
 func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req *requests.CreateOrderRequest) (*responses.OrderResponse, error) {
-	// Idempotency: return existing order if same key was used
+	// Idempotency: scoped strictly per buyer userID
 	if req.IdempotencyKey != "" {
-		existing, err := s.orderRepo.FindByIdempotencyKey(ctx, req.IdempotencyKey)
+		existing, err := s.orderRepo.FindByUserAndIdempotencyKey(ctx, userID, req.IdempotencyKey)
 		if err != nil {
 			return nil, err
 		}
@@ -103,14 +106,42 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req *r
 	if event.Status != models.EventStatusPublished {
 		return nil, fmt.Errorf("event is not on sale")
 	}
-
 	now := time.Now().UTC()
-	var subtotal int64
-	orderItems := make([]models.OrderItem, 0, len(req.Items))
-	reserved := make([]struct {
+	if !event.EndAt.IsZero() && event.EndAt.Before(now) {
+		return nil, fmt.Errorf("this event has already ended")
+	}
+	if event.Visibility == models.EventVisibilityPrivate && event.OrganizerID != userID {
+		isCo := false
+		if s.coOrgRepo != nil {
+			isCo, _ = s.coOrgRepo.IsCoOrganizer(ctx, eventID, userID)
+		}
+		if !isCo {
+			return nil, fmt.Errorf("this event is private")
+		}
+	}
+
+	// Consolidate duplicate ticket_type_id inputs so stock & per-user limits evaluate on totals.
+	type consolidatedItem struct {
 		ttID uuid.UUID
 		qty  int
-	}, 0, len(req.Items))
+	}
+	consolidatedMap := make(map[uuid.UUID]int, len(req.Items))
+	consolidatedOrder := make([]uuid.UUID, 0, len(req.Items))
+	for _, input := range req.Items {
+		ttID, err := uuid.Parse(input.TicketTypeID)
+		if err != nil {
+			return nil, fmt.Errorf("invalid ticket_type_id: %s", input.TicketTypeID)
+		}
+		if _, exists := consolidatedMap[ttID]; !exists {
+			consolidatedOrder = append(consolidatedOrder, ttID)
+		}
+		consolidatedMap[ttID] += input.Quantity
+	}
+
+	var subtotal int64
+	orderItems := make([]models.OrderItem, 0, len(consolidatedOrder))
+	selectedTTIDs := make([]string, 0, len(consolidatedOrder))
+	reserved := make([]consolidatedItem, 0, len(consolidatedOrder))
 
 	releaseAll := func() {
 		for _, r := range reserved {
@@ -118,12 +149,11 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req *r
 		}
 	}
 
-	for _, input := range req.Items {
-		ttID, err := uuid.Parse(input.TicketTypeID)
-		if err != nil {
-			releaseAll()
-			return nil, fmt.Errorf("invalid ticket_type_id: %s", input.TicketTypeID)
-		}
+	var myTickets []models.Ticket
+	myTicketsLoaded := false
+
+	for _, ttID := range consolidatedOrder {
+		qty := consolidatedMap[ttID]
 		tt, err := s.ttRepo.FindByID(ctx, ttID)
 		if err != nil {
 			releaseAll()
@@ -137,17 +167,20 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req *r
 			releaseAll()
 			return nil, fmt.Errorf("ticket type '%s' is not on sale", tt.Name)
 		}
-		if tt.Remaining() < input.Quantity {
+		if tt.Remaining() < qty {
 			releaseAll()
 			return nil, fmt.Errorf("only %d tickets remaining for '%s'", tt.Remaining(), tt.Name)
 		}
 
 		// Per-user purchase limit
 		if tt.PerUserLimit > 0 {
-			myTickets, _, err := s.ticketRepo.FindByUser(ctx, userID, 1, 1000)
-			if err != nil {
-				releaseAll()
-				return nil, err
+			if !myTicketsLoaded {
+				myTickets, _, err = s.ticketRepo.FindByUser(ctx, userID, 1, 1000)
+				if err != nil {
+					releaseAll()
+					return nil, err
+				}
+				myTicketsLoaded = true
 			}
 			count := 0
 			for _, t := range myTickets {
@@ -157,28 +190,26 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req *r
 					count++
 				}
 			}
-			if count+input.Quantity > tt.PerUserLimit {
+			if count+qty > tt.PerUserLimit {
 				releaseAll()
 				return nil, fmt.Errorf("purchase limit of %d reached for '%s'", tt.PerUserLimit, tt.Name)
 			}
 		}
 
 		// Atomic stock reservation
-		if err := s.ttRepo.ReserveQuantity(ctx, tt.ID, input.Quantity); err != nil {
+		if err := s.ttRepo.ReserveQuantity(ctx, tt.ID, qty); err != nil {
 			releaseAll()
 			return nil, err
 		}
-		reserved = append(reserved, struct {
-			ttID uuid.UUID
-			qty  int
-		}{tt.ID, input.Quantity})
+		reserved = append(reserved, consolidatedItem{ttID: tt.ID, qty: qty})
 
-		lineTotal := int64(input.Quantity) * tt.PriceMinor
+		lineTotal := int64(qty) * tt.PriceMinor
 		subtotal += lineTotal
+		selectedTTIDs = append(selectedTTIDs, tt.ID.String())
 
 		orderItems = append(orderItems, models.OrderItem{
 			TicketTypeID:   tt.ID,
-			Quantity:       input.Quantity,
+			Quantity:       qty,
 			UnitPriceMinor: tt.PriceMinor,
 			TotalMinor:     lineTotal,
 			TicketTypeName: tt.Name,
@@ -218,6 +249,10 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req *r
 			releaseAll()
 			return nil, fmt.Errorf("order subtotal does not meet the minimum for this promo code")
 		}
+		if !promoAppliesToTicketTypes(pc, selectedTTIDs) {
+			releaseAll()
+			return nil, fmt.Errorf("promo code is not applicable to the selected ticket types")
+		}
 		if pc.PerUserLimit > 0 {
 			count, err := s.promoRepo.CountUserRedemptions(ctx, pc.ID, userID)
 			if err != nil {
@@ -244,18 +279,39 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req *r
 	commission := total * int64(rateBps) / 10000
 	organizerNet := total - commission
 
-	// Buyer details snapshot
+	// Buyer details snapshot — fallback to authenticated user's profile when omitted
+	buyerName := strings.TrimSpace(req.BuyerName)
+	buyerEmail := strings.TrimSpace(req.BuyerEmail)
+	buyerPhone := strings.TrimSpace(req.BuyerPhone)
+	if (buyerName == "" || buyerEmail == "" || buyerPhone == "") && s.userRepo != nil {
+		if buyer, err := s.userRepo.FindByID(ctx, userID); err == nil && buyer != nil {
+			if buyerName == "" {
+				buyerName = strings.TrimSpace(buyer.GetFullName())
+			}
+			if buyerEmail == "" {
+				buyerEmail = strings.TrimSpace(buyer.Email)
+			}
+			if buyerPhone == "" {
+				buyerPhone = strings.TrimSpace(buyer.PhoneNumber)
+			}
+		}
+	}
+	if total > 0 && buyerEmail == "" {
+		releaseAll()
+		return nil, fmt.Errorf("buyer_email is required because no email address is on file")
+	}
+
 	billing := map[string]interface{}{
-		"name":  req.BuyerName,
-		"email": req.BuyerEmail,
-		"phone": req.BuyerPhone,
+		"name":  buyerName,
+		"email": buyerEmail,
+		"phone": buyerPhone,
 	}
 	billingJSON, _ := jsonMarshal(billing)
 
-	// Reservation hold
-	holdMinutes := s.cfg.Payments.OrderHoldMinutes
-	if holdMinutes <= 0 {
-		holdMinutes = 15
+	// Reservation hold for paid orders
+	holdMinutes := 15
+	if s.cfg != nil && s.cfg.Payments.OrderHoldMinutes > 0 {
+		holdMinutes = s.cfg.Payments.OrderHoldMinutes
 	}
 	expiresAt := now.Add(time.Duration(holdMinutes) * time.Minute)
 
@@ -277,6 +333,14 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req *r
 		IdempotencyKey:    req.IdempotencyKey,
 		BillingInfo:       datatypes.JSON(billingJSON),
 	}
+	if total == 0 {
+		paidAt := now
+		order.Status = models.OrderStatusPaid
+		order.PaymentProvider = "free"
+		order.PaidAt = &paidAt
+		order.ExpiresAt = nil
+	}
+
 	if err := s.orderRepo.Create(ctx, order); err != nil {
 		releaseAll()
 		return nil, err
@@ -306,8 +370,19 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req *r
 		}
 	}
 
+	// Free orders auto-confirm and issue tickets immediately without external payment.
+	if total == 0 {
+		order.Items = orderItems
+		if err := s.commitAndIssueTickets(ctx, order); err != nil {
+			return nil, err
+		}
+	}
+
 	s.audit(ctx, &userID, "ORDER_CREATED", order.ID.String())
-	full, _ := s.orderRepo.FindWithItems(ctx, order.ID)
+	full, err := s.orderRepo.FindWithItems(ctx, order.ID)
+	if err != nil || full == nil {
+		return s.toOrderResponse(order), nil
+	}
 	return s.toOrderResponse(full), nil
 }
 
@@ -324,21 +399,49 @@ func (s *orderService) InitializePayment(ctx context.Context, userID, orderID uu
 	if order.UserID != userID {
 		return nil, fmt.Errorf("forbidden")
 	}
+	if order.Status == models.OrderStatusPaid {
+		return nil, fmt.Errorf("order is already confirmed")
+	}
 	if order.Status != models.OrderStatusPending {
-		return nil, fmt.Errorf("order is not in a payable state")
+		return nil, fmt.Errorf("order is not in a payable state (status: %s)", order.Status)
 	}
 	if order.ExpiresAt != nil && time.Now().UTC().After(*order.ExpiresAt) {
-		return nil, fmt.Errorf("order has expired")
+		return nil, fmt.Errorf("order reservation has expired; please create a new order")
+	}
+	if order.TotalMinor == 0 {
+		now := time.Now().UTC()
+		order.Status = models.OrderStatusPaid
+		order.PaymentProvider = "free"
+		order.PaidAt = &now
+		order.EscrowStatus = models.EscrowStatusNone
+		if err := s.orderRepo.Update(ctx, order); err != nil {
+			return nil, fmt.Errorf("failed to confirm free order: %w", err)
+		}
+		if err := s.commitAndIssueTickets(ctx, order); err != nil {
+			return nil, err
+		}
+		return &responses.InitializePaymentResponse{
+			OrderID:   order.ID,
+			Reference: order.Reference,
+		}, nil
 	}
 
 	buyerEmail := extractBillingStr(order.BillingInfo, "email")
+	if buyerEmail == "" && s.userRepo != nil {
+		if buyer, err := s.userRepo.FindByID(ctx, userID); err == nil && buyer != nil {
+			buyerEmail = strings.TrimSpace(buyer.Email)
+		}
+	}
 	if buyerEmail == "" {
 		return nil, fmt.Errorf("buyer email is required to initialize payment")
 	}
 
 	reference := order.Reference
-	callback := req.CallbackURL
-	if callback == "" {
+	var callback string
+	if req != nil {
+		callback = req.CallbackURL
+	}
+	if callback == "" && s.cfg != nil {
 		callback = s.cfg.Payments.CallbackURL
 	}
 
@@ -396,6 +499,102 @@ func (s *orderService) InitializePayment(ctx context.Context, userID, orderID uu
 	}, nil
 }
 
+// VerifyPayment verifies payment with the payment provider and completes fulfillment idempotently.
+func (s *orderService) VerifyPayment(ctx context.Context, viewerID, orderID uuid.UUID) (*responses.OrderResponse, error) {
+	order, err := s.orderRepo.FindWithItems(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if order == nil {
+		return nil, fmt.Errorf("order not found")
+	}
+	if order.UserID != viewerID {
+		event, _ := s.eventRepo.FindByID(ctx, order.EventID)
+		allowed := event != nil && event.OrganizerID == viewerID
+		if !allowed && s.coOrgRepo != nil {
+			allowed, _ = s.coOrgRepo.IsCoOrganizer(ctx, order.EventID, viewerID)
+		}
+		if !allowed {
+			return nil, fmt.Errorf("forbidden")
+		}
+	}
+
+	if order.Status == models.OrderStatusPaid {
+		return s.toOrderResponse(order), nil
+	}
+	if order.Status != models.OrderStatusPending {
+		return nil, fmt.Errorf("order cannot be verified in status '%s'", order.Status)
+	}
+
+	ref := order.PaymentReference
+	if ref == "" {
+		ref = order.Reference
+	}
+	verify, err := s.provider.Verify(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if verify.Status != "success" {
+		s.markTransaction(ctx, order.ID, verify, models.PaymentTxnFailed, "verify status: "+verify.Status)
+		return nil, fmt.Errorf("payment has not succeeded yet (provider status: %s)", verify.Status)
+	}
+	if verify.AmountMinor < order.TotalMinor {
+		s.markTransaction(ctx, order.ID, verify, models.PaymentTxnFailed, "amount mismatch")
+		return nil, fmt.Errorf("paid amount (%d) is less than order total (%d)", verify.AmountMinor, order.TotalMinor)
+	}
+
+	if err := s.fulfillPaidOrder(ctx, order, ref, verify); err != nil {
+		return nil, err
+	}
+	full, err := s.orderRepo.FindWithItems(ctx, order.ID)
+	if err != nil || full == nil {
+		return s.toOrderResponse(order), nil
+	}
+	return s.toOrderResponse(full), nil
+}
+
+// CancelOrder cancels an unpaid pending order and releases reserved inventory.
+func (s *orderService) CancelOrder(ctx context.Context, actorID, orderID uuid.UUID) (*responses.OrderResponse, error) {
+	order, err := s.orderRepo.FindWithItems(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if order == nil {
+		return nil, fmt.Errorf("order not found")
+	}
+	if order.UserID != actorID {
+		return nil, fmt.Errorf("forbidden")
+	}
+	if order.Status == models.OrderStatusPaid {
+		return nil, fmt.Errorf("paid orders must be cancelled using a refund request")
+	}
+	if order.Status != models.OrderStatusPending {
+		return nil, fmt.Errorf("order cannot be cancelled in status '%s'", order.Status)
+	}
+
+	items := order.Items
+	if len(items) == 0 {
+		items, _ = s.orderItemRepo.FindByOrder(ctx, order.ID)
+	}
+	for _, item := range items {
+		if err := s.ttRepo.ReleaseReservation(ctx, item.TicketTypeID, item.Quantity); err != nil {
+			logger.Error("Failed to release reservation on cancel: ", err)
+		}
+	}
+	if order.PromoCodeID != nil && s.promoRepo != nil {
+		if err := s.promoRepo.IncrementUsage(ctx, *order.PromoCodeID, -1); err != nil {
+			logger.Error("Failed to decrement promo usage on cancel: ", err)
+		}
+	}
+
+	order.Status = models.OrderStatusCancelled
+	if err := s.orderRepo.Update(ctx, order); err != nil {
+		return nil, err
+	}
+	s.audit(ctx, &actorID, "ORDER_CANCELLED", order.ID.String())
+	return s.toOrderResponse(order), nil
+}
+
 // ---------- HandleWebhook ----------
 
 func (s *orderService) HandleWebhook(ctx context.Context, provider string, rawBody []byte, signature string) error {
@@ -439,14 +638,20 @@ func (s *orderService) HandleWebhook(ctx context.Context, provider string, rawBo
 		return fmt.Errorf("paid amount (%d) is less than order total (%d)", verify.AmountMinor, order.TotalMinor)
 	}
 
-	paidAt := time.Unix(verify.PaidAt, 0).UTC()
-	if verify.PaidAt == 0 {
-		paidAt = time.Now().UTC()
+	return s.fulfillPaidOrder(ctx, order, event.Reference, verify)
+}
+
+func (s *orderService) fulfillPaidOrder(ctx context.Context, order *models.Order, reference string, verify *payments.VerifyResult) error {
+	paidAt := time.Now().UTC()
+	if verify != nil && verify.PaidAt != 0 {
+		paidAt = time.Unix(verify.PaidAt, 0).UTC()
 	}
 	order.Status = models.OrderStatusPaid
 	order.PaidAt = &paidAt
-	order.PaymentProvider = s.provider.Name()
-	order.PaymentReference = event.Reference
+	if s.provider != nil {
+		order.PaymentProvider = s.provider.Name()
+	}
+	order.PaymentReference = reference
 
 	releaseDays := s.settingSvc.GetInt(ctx, models.SettingEscrowReleaseDays, 3)
 	releaseAt := time.Now().UTC().AddDate(0, 0, releaseDays)
@@ -461,30 +666,58 @@ func (s *orderService) HandleWebhook(ctx context.Context, provider string, rawBo
 	if err != nil {
 		return err
 	}
+	if full == nil {
+		full = order
+	}
 	eventWithOrg, err := s.eventRepo.FindWithRelations(ctx, order.EventID)
 	if err != nil {
 		return err
 	}
 
-	// Commit reservations → sold
-	for _, item := range full.Items {
+	if err := s.commitAndIssueTickets(ctx, full); err != nil {
+		return err
+	}
+
+	// Ledger: payment into escrow + platform fee
+	if eventWithOrg != nil {
+		order.Event = *eventWithOrg
+	}
+	if err := s.ledgerSvc.RecordOrderPaid(ctx, order); err != nil {
+		logger.Error("Failed to record ledger entries: ", err)
+	}
+
+	s.markTransaction(ctx, order.ID, verify, models.PaymentTxnSuccess, "")
+	s.audit(ctx, &order.UserID, "ORDER_PAID", order.ID.String())
+	return nil
+}
+
+func (s *orderService) commitAndIssueTickets(ctx context.Context, full *models.Order) error {
+	// Guard against duplicate ticket issuance if webhook + verify arrive concurrently.
+	if existingTickets, err := s.ticketRepo.FindByOrder(ctx, full.ID); err == nil && len(existingTickets) > 0 {
+		return nil
+	}
+
+	items := full.Items
+	if len(items) == 0 {
+		items, _ = s.orderItemRepo.FindByOrder(ctx, full.ID)
+	}
+	for _, item := range items {
 		if err := s.ttRepo.CommitReservation(ctx, item.TicketTypeID, item.Quantity); err != nil {
 			logger.Error("Failed to commit reservation: ", err)
 			return err
 		}
 	}
 
-	// Issue tickets
 	tickets := make([]models.Ticket, 0)
-	for _, item := range full.Items {
+	for _, item := range items {
 		for i := 0; i < item.Quantity; i++ {
 			code := idgen.TicketCode()
 			tickets = append(tickets, models.Ticket{
-				OrderID:      order.ID,
+				OrderID:      full.ID,
 				OrderItemID:  item.ID,
 				TicketTypeID: item.TicketTypeID,
-				EventID:      order.EventID,
-				UserID:       order.UserID,
+				EventID:      full.EventID,
+				UserID:       full.UserID,
 				Code:         code,
 				QRPayload:    code,
 				HolderName:   extractBillingStr(full.BillingInfo, "name"),
@@ -498,15 +731,6 @@ func (s *orderService) HandleWebhook(ctx context.Context, provider string, rawBo
 	if err := s.ticketRepo.CreateMany(ctx, tickets); err != nil {
 		return fmt.Errorf("failed to issue tickets: %w", err)
 	}
-
-	// Ledger: payment into escrow + platform fee
-	order.Event = *eventWithOrg
-	if err := s.ledgerSvc.RecordOrderPaid(ctx, order); err != nil {
-		logger.Error("Failed to record ledger entries: ", err)
-	}
-
-	s.markTransaction(ctx, order.ID, verify, models.PaymentTxnSuccess, "")
-	s.audit(ctx, &order.UserID, "ORDER_PAID", order.ID.String())
 	return nil
 }
 
@@ -732,7 +956,7 @@ func extractBillingStr(jsonBytes []byte, key string) string {
 }
 
 func toTicketResponse(t *models.Ticket) *responses.TicketResponse {
-	return &responses.TicketResponse{
+	res := &responses.TicketResponse{
 		ID:            t.ID,
 		OrderID:       t.OrderID,
 		OrderItemID:   t.OrderItemID,
@@ -752,4 +976,33 @@ func toTicketResponse(t *models.Ticket) *responses.TicketResponse {
 		CreatedAt:     t.CreatedAt,
 		UpdatedAt:     t.UpdatedAt,
 	}
+	if t.TicketType.ID != uuid.Nil {
+		res.TicketTypeName = t.TicketType.Name
+		res.UnitPriceMinor = t.TicketType.PriceMinor
+		res.Currency = t.TicketType.Currency
+	}
+	if t.Event.ID != uuid.Nil {
+		res.Event = &responses.TicketEventBrief{
+			ID:              t.Event.ID,
+			Title:           t.Event.Title,
+			Slug:            t.Event.Slug,
+			EventType:       string(t.Event.EventType),
+			VenueName:       t.Event.VenueName,
+			VenueAddress:    t.Event.VenueAddress,
+			VenueCity:       t.Event.VenueCity,
+			VenueCountry:    t.Event.VenueCountry,
+			VirtualURL:      t.Event.VirtualURL,
+			VirtualPlatform: t.Event.VirtualPlatform,
+			BannerURL:       t.Event.BannerURL,
+			ThumbnailURL:    t.Event.ThumbnailURL,
+			StartAt:         t.Event.StartAt,
+			EndAt:           t.Event.EndAt,
+			Timezone:        t.Event.Timezone,
+			Status:          string(t.Event.Status),
+		}
+		if res.Currency == "" {
+			res.Currency = t.Event.Currency
+		}
+	}
+	return res
 }

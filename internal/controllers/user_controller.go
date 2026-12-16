@@ -2,13 +2,11 @@ package controllers
 
 import (
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 
 	"github.com/1kulture/1kulture-backend/internal/requests"
 	"github.com/1kulture/1kulture-backend/internal/services/interfaces"
 	"github.com/1kulture/1kulture-backend/internal/utils/logger"
 	"github.com/1kulture/1kulture-backend/internal/utils/response"
-	"github.com/1kulture/1kulture-backend/internal/utils/validator"
 
 	_ "github.com/1kulture/1kulture-backend/internal/responses"
 )
@@ -24,38 +22,27 @@ func NewUserController(userService interfaces.UserService) *UserController {
 }
 
 // GetProfile godoc
-// @Summary Get user profile
-// @Description Get authenticated user's profile
-// @Tags users
+// @Summary [Step 1] Get my user profile
+// @Description Screen: Profile / Checkout Prefill. Returns user details, roles, and verification state.
+// @Tags 12 · Notifications & User Profile
 // @Accept json
 // @Produce json
 // @Security BearerAuth
-// @Success 200 {object} responses.UserResponse "Profile retrieved successfully"
+// @Success 200 {object} responses.UserResponse "Profile retrieved"
 // @Failure 401 {object} responses.ErrorResponse "Unauthorized"
 // @Failure 404 {object} responses.ErrorResponse "User not found"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /users/profile [get]
 func (c *UserController) GetProfile(ctx *gin.Context) {
-	userID, exists := ctx.Get("user_id")
-	if !exists {
-		response.Unauthorized(ctx, "User not authenticated", nil)
-		return
-	}
-
-	uid, ok := userID.(uuid.UUID)
+	uid, ok := requireActorID(ctx)
 	if !ok {
-		response.InternalServerError(ctx, "Invalid user ID format")
 		return
 	}
 
 	result, err := c.userService.GetProfile(ctx.Request.Context(), uid)
 	if err != nil {
 		logger.WithRequest(ctx).Error("GetProfile failed: ", err)
-		if err.Error() == "user not found" {
-			response.NotFound(ctx, "User not found")
-			return
-		}
-		response.InternalServerError(ctx, "Failed to get profile")
+		handleDomainError(ctx, err)
 		return
 	}
 
@@ -63,48 +50,33 @@ func (c *UserController) GetProfile(ctx *gin.Context) {
 }
 
 // UpdateProfile godoc
-// @Summary Update user profile
-// @Description Update authenticated user's profile
-// @Tags users
+// @Summary [Step 2] Update my user profile
+// @Description Screen: Profile > Edit Profile. Updates name, phone number, and avatar URL.
+// @Tags 12 · Notifications & User Profile
 // @Accept json
 // @Produce json
 // @Security BearerAuth
-// @Param request body requests.UpdateProfileRequest true "Update profile request"
-// @Success 200 {object} responses.UserResponse "Profile updated successfully"
-// @Failure 400 {object} responses.ErrorResponse "Bad request"
+// @Param request body requests.UpdateProfileRequest true "Updated profile fields"
+// @Success 200 {object} responses.UserResponse "Profile updated"
 // @Failure 401 {object} responses.ErrorResponse "Unauthorized"
-// @Failure 422 {object} responses.ErrorResponse "Validation error"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /users/profile [put]
 func (c *UserController) UpdateProfile(ctx *gin.Context) {
 	var req requests.UpdateProfileRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 
-	// Validate request
-	if errors := validator.Struct(req); errors != nil {
-		response.ValidationError(ctx, errors)
-		return
-	}
-
-	userID, exists := ctx.Get("user_id")
-	if !exists {
-		response.Unauthorized(ctx, "User not authenticated", nil)
-		return
-	}
-
-	uid, ok := userID.(uuid.UUID)
+	uid, ok := requireActorID(ctx)
 	if !ok {
-		response.InternalServerError(ctx, "Invalid user ID format")
 		return
 	}
 
 	result, err := c.userService.UpdateProfile(ctx.Request.Context(), uid, &req)
 	if err != nil {
 		logger.WithRequest(ctx).Error("UpdateProfile failed: ", err)
-		response.InternalServerError(ctx, "Failed to update profile")
+		handleDomainError(ctx, err)
 		return
 	}
 
@@ -112,51 +84,33 @@ func (c *UserController) UpdateProfile(ctx *gin.Context) {
 }
 
 // UpdateRole godoc
-// @Summary Update user role
-// @Description Add a new role to user
-// @Tags users
+// @Summary [Step 1] Switch or add Host/Vendor role
+// @Description Screen: Host Onboarding > Become an Organizer. Grants 'event_manager' or 'vendor' role to the authenticated account. Next: submit KYC via POST /users/kyc or go to GET /host/dashboard.
+// @Tags 06 · Host Onboarding & Dashboard
 // @Accept json
 // @Produce json
 // @Security BearerAuth
-// @Param request body requests.UpdateRoleRequest true "Update role request"
-// @Success 200 {object} responses.Response "Role updated successfully"
-// @Failure 400 {object} responses.ErrorResponse "Bad request"
+// @Param request body requests.UpdateRoleRequest true "Role name (vendor | event_manager)"
+// @Success 200 {object} responses.Response "Role updated"
 // @Failure 401 {object} responses.ErrorResponse "Unauthorized"
-// @Failure 422 {object} responses.ErrorResponse "Validation error"
+// @Failure 404 {object} responses.ErrorResponse "Role not found"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /users/role [post]
 func (c *UserController) UpdateRole(ctx *gin.Context) {
 	var req requests.UpdateRoleRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 
-	// Validate request
-	if errors := validator.Struct(req); errors != nil {
-		response.ValidationError(ctx, errors)
-		return
-	}
-
-	userID, exists := ctx.Get("user_id")
-	if !exists {
-		response.Unauthorized(ctx, "User not authenticated", nil)
-		return
-	}
-
-	uid, ok := userID.(uuid.UUID)
+	uid, ok := requireActorID(ctx)
 	if !ok {
-		response.InternalServerError(ctx, "Invalid user ID format")
 		return
 	}
 
 	if err := c.userService.UpdateRole(ctx.Request.Context(), uid, &req); err != nil {
 		logger.WithRequest(ctx).Error("UpdateRole failed: ", err)
-		if err.Error() == "role not found" {
-			response.NotFound(ctx, "Role not found")
-			return
-		}
-		response.InternalServerError(ctx, "Failed to update role")
+		handleDomainError(ctx, err)
 		return
 	}
 
@@ -164,48 +118,36 @@ func (c *UserController) UpdateRole(ctx *gin.Context) {
 }
 
 // SubmitKYC godoc
-// @Summary Submit KYC verification
-// @Description Submit KYC documents for verification
-// @Tags users
+// @Summary [Step 2] Submit KYC verification documents
+// @Description Screen: Host Onboarding > Identity / Business Verification. Submits ID documents and URLs for organizer/vendor verification. Next: poll GET /users/kyc/status.
+// @Tags 06 · Host Onboarding & Dashboard
 // @Accept json
 // @Produce json
 // @Security BearerAuth
-// @Param request body requests.KYCRequest true "KYC request"
-// @Success 201 {object} responses.KYCResponse "KYC submitted successfully"
-// @Failure 400 {object} responses.ErrorResponse "Bad request"
+// @Param request body requests.KYCRequest true "KYC submission payload"
+// @Success 201 {object} responses.KYCResponse "KYC submitted"
+// @Failure 400 {object} responses.ErrorResponse "Invalid role ID"
 // @Failure 401 {object} responses.ErrorResponse "Unauthorized"
-// @Failure 422 {object} responses.ErrorResponse "Validation error"
+// @Failure 404 {object} responses.ErrorResponse "Role not found"
+// @Failure 409 {object} responses.ErrorResponse "KYC verification already pending"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /users/kyc [post]
 func (c *UserController) SubmitKYC(ctx *gin.Context) {
 	var req requests.KYCRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 
-	// Validate request
-	if errors := validator.Struct(req); errors != nil {
-		response.ValidationError(ctx, errors)
-		return
-	}
-
-	userID, exists := ctx.Get("user_id")
-	if !exists {
-		response.Unauthorized(ctx, "User not authenticated", nil)
-		return
-	}
-
-	uid, ok := userID.(uuid.UUID)
+	uid, ok := requireActorID(ctx)
 	if !ok {
-		response.InternalServerError(ctx, "Invalid user ID format")
 		return
 	}
 
 	result, err := c.userService.SubmitKYC(ctx.Request.Context(), uid, &req)
 	if err != nil {
 		logger.WithRequest(ctx).Error("SubmitKYC failed: ", err)
-		response.InternalServerError(ctx, "Failed to submit KYC")
+		handleDomainError(ctx, err)
 		return
 	}
 
@@ -213,33 +155,27 @@ func (c *UserController) SubmitKYC(ctx *gin.Context) {
 }
 
 // GetKYCStatus godoc
-// @Summary Get KYC status
-// @Description Get KYC verification status
-// @Tags users
+// @Summary [Step 3] Check KYC verification status
+// @Description Screen: Host Onboarding > Verification Status. Retrieves latest KYC review status (pending / approved / rejected). Next: load GET /host/dashboard.
+// @Tags 06 · Host Onboarding & Dashboard
 // @Accept json
 // @Produce json
 // @Security BearerAuth
-// @Success 200 {object} responses.KYCResponse "KYC status retrieved successfully"
+// @Success 200 {object} responses.KYCResponse "KYC status"
 // @Failure 401 {object} responses.ErrorResponse "Unauthorized"
+// @Failure 404 {object} responses.ErrorResponse "No KYC submission found"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /users/kyc/status [get]
 func (c *UserController) GetKYCStatus(ctx *gin.Context) {
-	userID, exists := ctx.Get("user_id")
-	if !exists {
-		response.Unauthorized(ctx, "User not authenticated", nil)
-		return
-	}
-
-	uid, ok := userID.(uuid.UUID)
+	uid, ok := requireActorID(ctx)
 	if !ok {
-		response.InternalServerError(ctx, "Invalid user ID format")
 		return
 	}
 
 	result, err := c.userService.GetKYCStatus(ctx.Request.Context(), uid)
 	if err != nil {
 		logger.WithRequest(ctx).Error("GetKYCStatus failed: ", err)
-		response.InternalServerError(ctx, "Failed to get KYC status")
+		handleDomainError(ctx, err)
 		return
 	}
 

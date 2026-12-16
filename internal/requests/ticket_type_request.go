@@ -9,7 +9,7 @@ type TicketTypeCreateRequest struct {
 	Description string `json:"description" validate:"omitempty"`
 	ImageURL    string `json:"image_url" validate:"omitempty,url,max=500"`
 
-	PriceMinor int64 `json:"price_minor" validate:"required,min=0"`
+	PriceMinor *int64 `json:"price_minor" validate:"required,min=0"`
 
 	QuantityTotal int `json:"quantity_total" validate:"required,min=1"`
 

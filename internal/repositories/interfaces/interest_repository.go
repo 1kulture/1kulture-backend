@@ -3,8 +3,8 @@ package interfaces
 import (
 	"context"
 
-	"github.com/google/uuid"
 	"github.com/1kulture/1kulture-backend/internal/models"
+	"github.com/google/uuid"
 )
 
 type EventCategoryRepository interface {

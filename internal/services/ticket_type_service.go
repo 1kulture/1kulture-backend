@@ -59,6 +59,15 @@ func (s *ticketTypeService) Create(ctx context.Context, actorID, eventID uuid.UU
 		return nil, fmt.Errorf("cannot add ticket types to a %s event", event.Status)
 	}
 
+	if req.SalesStartAt != nil && req.SalesEndAt != nil && !req.SalesEndAt.After(*req.SalesStartAt) {
+		return nil, fmt.Errorf("sales_end_at must be after sales_start_at")
+	}
+
+	var priceMinor int64
+	if req.PriceMinor != nil {
+		priceMinor = *req.PriceMinor
+	}
+
 	var occID *uuid.UUID
 	if req.OccurrenceID != nil && *req.OccurrenceID != "" {
 		id, err := uuid.Parse(*req.OccurrenceID)
@@ -84,7 +93,7 @@ func (s *ticketTypeService) Create(ctx context.Context, actorID, eventID uuid.UU
 		Name:             req.Name,
 		Description:      req.Description,
 		ImageURL:         req.ImageURL,
-		PriceMinor:       req.PriceMinor,
+		PriceMinor:       priceMinor,
 		Currency:         event.Currency,
 		QuantityTotal:    req.QuantityTotal,
 		PerUserLimit:     req.PerUserLimit,
@@ -106,12 +115,17 @@ func (s *ticketTypeService) Create(ctx context.Context, actorID, eventID uuid.UU
 }
 
 func (s *ticketTypeService) List(ctx context.Context, eventID uuid.UUID, viewerID *uuid.UUID) ([]responses.TicketTypeResponse, error) {
+	event, err := s.eventRepo.FindByID(ctx, eventID)
+	if err != nil {
+		return nil, err
+	}
+	if event == nil {
+		return nil, fmt.Errorf("event not found")
+	}
+
 	includeHidden := false
-	if viewerID != nil {
-		event, _ := s.eventRepo.FindByID(ctx, eventID)
-		if event != nil && s.canManage(ctx, event, *viewerID) {
-			includeHidden = true
-		}
+	if viewerID != nil && s.canManage(ctx, event, *viewerID) {
+		includeHidden = true
 	}
 	list, err := s.ttRepo.FindByEvent(ctx, eventID, includeHidden)
 	if err != nil {
@@ -169,6 +183,9 @@ func (s *ticketTypeService) Update(ctx context.Context, actorID, eventID, ttID u
 	}
 	if req.SalesEndAt != nil {
 		tt.SalesEndAt = req.SalesEndAt
+	}
+	if tt.SalesStartAt != nil && tt.SalesEndAt != nil && !tt.SalesEndAt.After(*tt.SalesStartAt) {
+		return nil, fmt.Errorf("sales_end_at must be after sales_start_at")
 	}
 	if req.IsHidden != nil {
 		tt.IsHidden = *req.IsHidden

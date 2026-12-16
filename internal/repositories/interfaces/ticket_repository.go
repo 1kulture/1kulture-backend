@@ -21,16 +21,28 @@ type TicketTypeRepository interface {
 	CommitReservation(ctx context.Context, ticketTypeID uuid.UUID, qty int) error
 }
 
+type OrganizerOrderStats struct {
+	TotalOrders       int64
+	PaidOrders        int64
+	GrossRevenueMinor int64
+	PlatformFeeMinor  int64
+	NetRevenueMinor   int64
+	TicketsSold       int64
+}
+
 type OrderRepository interface {
 	Create(ctx context.Context, order *models.Order) error
 	FindByID(ctx context.Context, id uuid.UUID) (*models.Order, error)
 	FindByReference(ctx context.Context, reference string) (*models.Order, error)
 	FindByIdempotencyKey(ctx context.Context, key string) (*models.Order, error)
+	FindByUserAndIdempotencyKey(ctx context.Context, userID uuid.UUID, key string) (*models.Order, error)
 	FindWithItems(ctx context.Context, id uuid.UUID) (*models.Order, error)
 	FindWithTickets(ctx context.Context, id uuid.UUID) (*models.Order, error)
 	Update(ctx context.Context, order *models.Order) error
 	ListByUser(ctx context.Context, userID uuid.UUID, page, perPage int) ([]models.Order, int64, error)
 	ListByEvent(ctx context.Context, eventID uuid.UUID, page, perPage int) ([]models.Order, int64, error)
+	ListByOrganizer(ctx context.Context, organizerID uuid.UUID, limit int) ([]models.Order, error)
+	GetOrganizerStats(ctx context.Context, organizerID uuid.UUID) (*OrganizerOrderStats, error)
 	FindExpiredPending(ctx context.Context, before time.Time, limit int) ([]models.Order, error)
 }
 
@@ -39,13 +51,21 @@ type OrderItemRepository interface {
 	FindByOrder(ctx context.Context, orderID uuid.UUID) ([]models.OrderItem, error)
 }
 
+type TicketFilter struct {
+	Status    string
+	Timeframe string // upcoming | past
+	Search    string
+}
+
 type TicketRepository interface {
 	CreateMany(ctx context.Context, tickets []models.Ticket) error
 	FindByID(ctx context.Context, id uuid.UUID) (*models.Ticket, error)
 	FindByCode(ctx context.Context, code string) (*models.Ticket, error)
 	FindByOrder(ctx context.Context, orderID uuid.UUID) ([]models.Ticket, error)
 	FindByUser(ctx context.Context, userID uuid.UUID, page, perPage int) ([]models.Ticket, int64, error)
+	FindByUserFiltered(ctx context.Context, userID uuid.UUID, filter TicketFilter, page, perPage int) ([]models.Ticket, int64, error)
 	FindByEvent(ctx context.Context, eventID uuid.UUID, page, perPage int) ([]models.Ticket, int64, error)
+	FindByEventFiltered(ctx context.Context, eventID uuid.UUID, filter TicketFilter, page, perPage int) ([]models.Ticket, int64, error)
 	Update(ctx context.Context, ticket *models.Ticket) error
 	UpdateMany(ctx context.Context, tickets []models.Ticket) error
 	CountByEvent(ctx context.Context, eventID uuid.UUID) (int64, error)

@@ -6,7 +6,6 @@ import (
 	"github.com/1kulture/1kulture-backend/internal/requests"
 	serviceInterfaces "github.com/1kulture/1kulture-backend/internal/services/interfaces"
 	"github.com/1kulture/1kulture-backend/internal/utils/response"
-	"github.com/1kulture/1kulture-backend/internal/utils/validator"
 
 	_ "github.com/1kulture/1kulture-backend/internal/responses"
 )
@@ -20,9 +19,9 @@ func NewInterestController(s serviceInterfaces.InterestService) *InterestControl
 }
 
 // ListCategories godoc
-// @Summary List event categories
-// @Description Returns all active categories. Used to render the interest picker.
-// @Tags interests
+// @Summary [Step 4] List active event interest categories
+// @Description Screen: Onboarding > Event Interests Picker & Home Filter Sheet. Public endpoint returning seeded categories (Concert, Party, Tech, Food & Drink, etc.). Next: authenticated users save selections via PUT /users/me/interests or filter GET /events?category=.
+// @Tags 01 · Onboarding & Auth
 // @Accept json
 // @Produce json
 // @Success 200 {array} responses.EventCategoryResponse "Categories"
@@ -31,62 +30,62 @@ func NewInterestController(s serviceInterfaces.InterestService) *InterestControl
 func (c *InterestController) ListCategories(ctx *gin.Context) {
 	res, err := c.service.ListCategories(ctx.Request.Context())
 	if err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Categories retrieved", res)
 }
 
 // GetMyInterests godoc
-// @Summary Get my interests
-// @Description Returns the current user's selected categories.
-// @Tags interests
+// @Summary [Step 5] Get my saved event interests
+// @Description Screen: Onboarding > Event Interests Picker / Settings. Returns category slugs previously selected by the user.
+// @Tags 01 · Onboarding & Auth
 // @Accept json
 // @Produce json
 // @Security BearerAuth
-// @Success 200 {object} responses.UserInterestsResponse "My interests"
+// @Success 200 {object} responses.UserInterestsResponse "User interests"
 // @Failure 401 {object} responses.ErrorResponse "Unauthorized"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /users/me/interests [get]
 func (c *InterestController) GetMine(ctx *gin.Context) {
-	userID, _ := actorIDFromCtx(ctx)
+	userID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	res, err := c.service.GetMyInterests(ctx.Request.Context(), userID)
 	if err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Interests retrieved", res)
 }
 
 // UpdateMyInterests godoc
-// @Summary Update my interests
-// @Description Replaces the current user's interests with the given set of category slugs.
-// @Description Send an empty array to clear all interests.
-// @Tags interests
+// @Summary [Step 5b] Save my selected event interests
+// @Description Screen: Onboarding > Event Interests Picker. Replaces user's preferred categories (powers GET /events?personalized=true). Send an empty array to clear interests. Next: call GET /events?personalized=true.
+// @Tags 01 · Onboarding & Auth
 // @Accept json
 // @Produce json
 // @Security BearerAuth
-// @Param request body requests.UpdateInterestsRequest true "Interests"
-// @Success 200 {object} responses.UserInterestsResponse "Updated"
-// @Failure 400 {object} responses.ErrorResponse "Bad request"
+// @Param request body requests.UpdateInterestsRequest true "Selected category slugs"
+// @Success 200 {object} responses.UserInterestsResponse "Updated interests"
+// @Failure 400 {object} responses.ErrorResponse "Invalid category slug(s)"
 // @Failure 401 {object} responses.ErrorResponse "Unauthorized"
-// @Failure 422 {object} responses.ErrorResponse "Validation error"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /users/me/interests [put]
 func (c *InterestController) UpdateMine(ctx *gin.Context) {
 	var req requests.UpdateInterestsRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	userID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	userID, _ := actorIDFromCtx(ctx)
 	res, err := c.service.UpdateMyInterests(ctx.Request.Context(), userID, &req)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Interests updated", res)

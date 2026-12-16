@@ -23,7 +23,7 @@ func NewPartnershipMetricController(s serviceInterfaces.PartnershipMetricService
 // AddMetric godoc
 // @Summary Report a partnership metric
 // @Description Either side (organizer or brand) can report.
-// @Tags partnership-metrics
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -62,7 +62,7 @@ func (c *PartnershipMetricController) Add(ctx *gin.Context) {
 
 // ListMetrics godoc
 // @Summary List partnership metrics
-// @Tags partnership-metrics
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -90,7 +90,7 @@ func (c *PartnershipMetricController) List(ctx *gin.Context) {
 
 // DeleteMetric godoc
 // @Summary Delete a metric
-// @Tags partnership-metrics
+// @Tags 13 · Brand Partnerships & Affiliates
 // @Accept json
 // @Produce json
 // @Security BearerAuth
