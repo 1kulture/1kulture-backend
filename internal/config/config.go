@@ -188,6 +188,17 @@ func LoadConfig() (*Config, error) {
 		Environment: viper.GetString("ENVIRONMENT"),
 	}
 
+	// Normalize host/port for Render web services so the platform's port scanner
+	// can reach the HTTP listener even if .env-style localhost/8080 vars were copied.
+	if os.Getenv("RENDER") != "" {
+		if config.Server.Host == "localhost" || config.Server.Host == "127.0.0.1" {
+			config.Server.Host = "0.0.0.0"
+		}
+		if renderPort := os.Getenv("PORT"); renderPort != "" {
+			config.Server.Port = renderPort
+		}
+	}
+
 	if err := config.validate(); err != nil {
 		return nil, err
 	}

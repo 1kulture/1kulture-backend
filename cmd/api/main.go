@@ -187,14 +187,16 @@ func main() {
 }
 
 func (app *Application) initDatabase() error {
+	start := time.Now()
 	if err := database.Init(app.config); err != nil {
 		return err
 	}
 	app.db = database.GetDB()
+	logger.Infof("Running schema migrations...")
 	if err := database.AutoMigrate(app.db); err != nil {
 		return fmt.Errorf("failed to run migrations: %w", err)
 	}
-	logger.Info("Database initialized successfully")
+	logger.Infof("Database initialized successfully in %s", time.Since(start).Round(time.Millisecond))
 	return nil
 }
 
@@ -255,7 +257,7 @@ func (app *Application) startServer() {
 	go func() {
 		logger.Info(fmt.Sprintf("Server is running on http://%s", serverAddr))
 		logger.Info(fmt.Sprintf("Health check: http://%s/health", serverAddr))
-		if app.config.App.Environment != "production" {
+		if os.Getenv("ENABLE_SWAGGER") == "true" || app.config.App.Environment != "production" {
 			logger.Info(fmt.Sprintf("Swagger: http://%s/swagger/index.html", serverAddr))
 		}
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {

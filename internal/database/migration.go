@@ -2,31 +2,20 @@ package database
 
 import (
 	"fmt"
+	"os"
 	"reflect"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 
 	"github.com/1kulture/1kulture-backend/internal/models"
 	appLogger "github.com/1kulture/1kulture-backend/internal/utils/logger"
 )
 
-// AutoMigrate dynamically migrates all models and seeds baseline data.
-func AutoMigrate(db *gorm.DB) error {
-	appLogger.Info("Starting database migration...")
-
-	// Create extension for UUID if not exists
-	if err := db.Exec(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`).Error; err != nil {
-		return fmt.Errorf("failed to create uuid extension: %w", err)
-	}
-
-	// Create enum types if needed
-	if err := createEnumTypes(db); err != nil {
-		return fmt.Errorf("failed to create enum types: %w", err)
-	}
-
-	// List of all models
-	modelList := []interface{}{
+func allModels() []interface{} {
+	return []interface{}{
 		// Phase 0 — Auth & Users
 		&models.User{},
 		&models.Role{},
@@ -87,10 +76,185 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.WalletPin{},
 		&models.WithdrawalRequest{},
 	}
+}
+
+type schemaSnapshot struct {
+	tables      map[string]bool
+	columns     map[string]map[string]bool
+	columnTypes map[string]map[string]string
+	indexes     map[string]map[string]bool
+	constraints map[string]map[string]bool
+}
+
+func loadSchemaSnapshot(db *gorm.DB) (*schemaSnapshot, error) {
+	snap := &schemaSnapshot{
+		tables:      make(map[string]bool),
+		columns:     make(map[string]map[string]bool),
+		columnTypes: make(map[string]map[string]string),
+		indexes:     make(map[string]map[string]bool),
+		constraints: make(map[string]map[string]bool),
+	}
+
+	type colRow struct {
+		TableName  string `gorm:"column:table_name"`
+		ColumnName string `gorm:"column:column_name"`
+		DataType   string `gorm:"column:data_type"`
+	}
+	var cols []colRow
+	if err := db.Raw(`
+		SELECT table_name, column_name, data_type
+		FROM information_schema.columns
+		WHERE table_schema = current_schema()
+	`).Scan(&cols).Error; err != nil {
+		return nil, err
+	}
+	for _, c := range cols {
+		snap.tables[c.TableName] = true
+		if snap.columns[c.TableName] == nil {
+			snap.columns[c.TableName] = make(map[string]bool)
+			snap.columnTypes[c.TableName] = make(map[string]string)
+		}
+		snap.columns[c.TableName][c.ColumnName] = true
+		snap.columnTypes[c.TableName][c.ColumnName] = c.DataType
+	}
+
+	type idxRow struct {
+		TableName string `gorm:"column:tablename"`
+		IndexName string `gorm:"column:indexname"`
+	}
+	var idxs []idxRow
+	if err := db.Raw(`
+		SELECT tablename, indexname
+		FROM pg_indexes
+		WHERE schemaname = current_schema()
+	`).Scan(&idxs).Error; err != nil {
+		return nil, err
+	}
+	for _, idx := range idxs {
+		if snap.indexes[idx.TableName] == nil {
+			snap.indexes[idx.TableName] = make(map[string]bool)
+		}
+		snap.indexes[idx.TableName][idx.IndexName] = true
+	}
+
+	type conRow struct {
+		TableName      string `gorm:"column:table_name"`
+		ConstraintName string `gorm:"column:constraint_name"`
+	}
+	var cons []conRow
+	if err := db.Raw(`
+		SELECT table_name, constraint_name
+		FROM information_schema.table_constraints
+		WHERE table_schema = current_schema()
+	`).Scan(&cons).Error; err != nil {
+		return nil, err
+	}
+	for _, con := range cons {
+		if snap.constraints[con.TableName] == nil {
+			snap.constraints[con.TableName] = make(map[string]bool)
+		}
+		snap.constraints[con.TableName][con.ConstraintName] = true
+	}
+
+	return snap, nil
+}
+
+func modelNeedsMigration(s *schema.Schema, snap *schemaSnapshot, disableFK bool) bool {
+	if snap == nil || s == nil {
+		return true
+	}
+	if !snap.tables[s.Table] {
+		return true
+	}
+	cols := snap.columns[s.Table]
+	for _, dbName := range s.DBNames {
+		field := s.FieldsByDBName[dbName]
+		if field == nil || field.IgnoreMigration {
+			continue
+		}
+		if !cols[dbName] {
+			return true
+		}
+	}
+	idxs := snap.indexes[s.Table]
+	for _, idx := range s.ParseIndexes() {
+		if !idxs[idx.Name] {
+			return true
+		}
+	}
+	cons := snap.constraints[s.Table]
+	for _, chk := range s.ParseCheckConstraints() {
+		if !cons[chk.Name] {
+			return true
+		}
+	}
+	if !disableFK {
+		for _, rel := range s.Relationships.Relations {
+			if rel.Field.IgnoreMigration {
+				continue
+			}
+			if c := rel.ParseConstraint(); c != nil && c.Schema == s {
+				if !cons[c.Name] {
+					return true
+				}
+			}
+			if rel.JoinTable != nil && !snap.tables[rel.JoinTable.Table] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// AutoMigrate dynamically migrates all models and seeds baseline data.
+func AutoMigrate(db *gorm.DB) error {
+	start := time.Now()
+	appLogger.Info("Starting database migration...")
+
+	migrateDB := db.Session(&gorm.Session{SkipDefaultTransaction: true})
+
+	// Create extension for UUID if not exists
+	if err := migrateDB.Exec(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`).Error; err != nil {
+		return fmt.Errorf("failed to create uuid extension: %w", err)
+	}
+
+	// Create enum types if needed
+	if err := createEnumTypes(migrateDB); err != nil {
+		return fmt.Errorf("failed to create enum types: %w", err)
+	}
+
+	modelList := allModels()
+	var snap *schemaSnapshot
+	if os.Getenv("FORCE_FULL_MIGRATION") != "true" {
+		loaded, err := loadSchemaSnapshot(migrateDB)
+		if err != nil {
+			appLogger.Warning("Failed to prefetch schema snapshot, running full AutoMigrate: ", err)
+		} else {
+			snap = loaded
+		}
+	}
+
+	// Filter only models missing a table, column, index, or constraint so restarts across
+	// high-latency links do not execute 1,000+ redundant information_schema queries.
+	var modelsToMigrate []interface{}
+	if snap == nil {
+		modelsToMigrate = modelList
+	} else {
+		cacheStore := &sync.Map{}
+		ns := migrateDB.Config.NamingStrategy
+		for _, model := range modelList {
+			s, err := schema.Parse(model, cacheStore, ns)
+			if err != nil || modelNeedsMigration(s, snap, migrateDB.Config.DisableForeignKeyConstraintWhenMigrating) {
+				modelsToMigrate = append(modelsToMigrate, model)
+			}
+		}
+	}
+
+	appLogger.Infof("Schema inspection complete (%d total models, %d to migrate)", len(modelList), len(modelsToMigrate))
 
 	// Perform migration
-	for _, model := range modelList {
-		if err := db.AutoMigrate(model); err != nil {
+	for _, model := range modelsToMigrate {
+		if err := migrateDB.AutoMigrate(model); err != nil {
 			appLogger.WithError(err).Error("Failed to migrate model: ", reflect.TypeOf(model).String())
 			return fmt.Errorf("failed to migrate model %s: %w", reflect.TypeOf(model).String(), err)
 		}
@@ -99,27 +263,42 @@ func AutoMigrate(db *gorm.DB) error {
 
 	// Post-migration fixes for existing columns
 	// AutoMigrate won't widen an existing varchar to text, so we do it manually.
-	db.Exec(`ALTER TABLE refresh_tokens ALTER COLUMN token TYPE TEXT;`)
-	db.Exec(`ALTER TABLE ticket_transfers ALTER COLUMN token TYPE TEXT;`)
+	if tokenNeedsText(snap, "refresh_tokens", "token") {
+		migrateDB.Exec(`ALTER TABLE refresh_tokens ALTER COLUMN token TYPE TEXT;`)
+	}
+	if tokenNeedsText(snap, "ticket_transfers", "token") {
+		migrateDB.Exec(`ALTER TABLE ticket_transfers ALTER COLUMN token TYPE TEXT;`)
+	}
 
 	// ==========================================================
 	// Seeding
 	// ==========================================================
-	if err := seedDefaultData(db); err != nil {
+	if err := seedDefaultData(migrateDB); err != nil {
 		return fmt.Errorf("failed to seed default data: %w", err)
 	}
-	if err := seedPhaseZeroData(db); err != nil {
+	if err := seedPhaseZeroData(migrateDB); err != nil {
 		return fmt.Errorf("failed to seed phase zero data: %w", err)
 	}
-	if err := seedCategories(db); err != nil {
+	if err := seedCategories(migrateDB); err != nil {
 		return fmt.Errorf("failed to seed categories: %w", err)
 	}
-	if err := seedSampleEvents(db); err != nil {
+	if err := seedSampleEvents(migrateDB); err != nil {
 		return fmt.Errorf("failed to seed sample events: %w", err)
 	}
 
-	appLogger.Info("Database migration completed successfully")
+	appLogger.Infof("Database migration completed successfully in %s", time.Since(start).Round(time.Millisecond))
 	return nil
+}
+
+func tokenNeedsText(snap *schemaSnapshot, table, column string) bool {
+	if snap == nil {
+		return true
+	}
+	cols := snap.columnTypes[table]
+	if cols == nil {
+		return true
+	}
+	return cols[column] != "text"
 }
 
 // ==========================================================
@@ -160,14 +339,20 @@ func seedDefaultData(db *gorm.DB) error {
 		{Name: string(models.RoleAdmin), Description: "System Administrator"},
 	}
 
+	var existingNames []string
+	if err := db.Model(&models.Role{}).Pluck("name", &existingNames).Error; err != nil {
+		return fmt.Errorf("failed to query existing roles: %w", err)
+	}
+	seen := toStringSet(existingNames)
+	var missing []models.Role
 	for _, role := range roles {
-		var count int64
-		db.Model(&models.Role{}).Where("name = ?", role.Name).Count(&count)
-		if count == 0 {
-			if err := db.Create(&role).Error; err != nil {
-				return fmt.Errorf("failed to seed role %s: %w", role.Name, err)
-			}
-			appLogger.Info("Seeded role: ", role.Name)
+		if !seen[role.Name] {
+			missing = append(missing, role)
+		}
+	}
+	if len(missing) > 0 {
+		if err := db.Create(&missing).Error; err != nil {
+			return fmt.Errorf("failed to seed roles: %w", err)
 		}
 	}
 	return nil
@@ -190,13 +375,20 @@ func seedPhaseZeroData(db *gorm.DB) error {
 		{Key: models.SettingTicketTransferEnabled, Value: "true", ValueType: "bool", Category: "ticket", Description: "Enable ticket transfers.", IsPublic: true},
 	}
 
+	var existingKeys []string
+	if err := db.Model(&models.Setting{}).Pluck("key", &existingKeys).Error; err != nil {
+		return fmt.Errorf("failed to query existing settings: %w", err)
+	}
+	seenKeys := toStringSet(existingKeys)
+	var missingSettings []models.Setting
 	for _, s := range defaults {
-		var count int64
-		db.Model(&models.Setting{}).Where("key = ?", s.Key).Count(&count)
-		if count == 0 {
-			if err := db.Create(&s).Error; err != nil {
-				return fmt.Errorf("failed to seed setting %s: %w", s.Key, err)
-			}
+		if !seenKeys[s.Key] {
+			missingSettings = append(missingSettings, s)
+		}
+	}
+	if len(missingSettings) > 0 {
+		if err := db.Create(&missingSettings).Error; err != nil {
+			return fmt.Errorf("failed to seed settings: %w", err)
 		}
 	}
 
@@ -211,13 +403,20 @@ func seedPhaseZeroData(db *gorm.DB) error {
 		{Code: "ZAR", Name: "South African Rand", Symbol: "R", IsEnabled: false, IsDefault: false, MinAmountMinor: 1000},
 	}
 
+	var existingCodes []string
+	if err := db.Model(&models.Currency{}).Pluck("code", &existingCodes).Error; err != nil {
+		return fmt.Errorf("failed to query existing currencies: %w", err)
+	}
+	seenCodes := toStringSet(existingCodes)
+	var missingCurrencies []models.Currency
 	for _, c := range currencies {
-		var count int64
-		db.Model(&models.Currency{}).Where("code = ?", c.Code).Count(&count)
-		if count == 0 {
-			if err := db.Create(&c).Error; err != nil {
-				return fmt.Errorf("failed to seed currency %s: %w", c.Code, err)
-			}
+		if !seenCodes[c.Code] {
+			missingCurrencies = append(missingCurrencies, c)
+		}
+	}
+	if len(missingCurrencies) > 0 {
+		if err := db.Create(&missingCurrencies).Error; err != nil {
+			return fmt.Errorf("failed to seed currencies: %w", err)
 		}
 	}
 
@@ -229,13 +428,20 @@ func seedPhaseZeroData(db *gorm.DB) error {
 		{Name: "Enterprise", MinRevenueMinor: 5_000_000_00, MaxRevenueMinor: nil, RateBps: 400, Priority: 4, IsActive: true},
 	}
 
+	var existingTierNames []string
+	if err := db.Model(&models.CommissionTier{}).Pluck("name", &existingTierNames).Error; err != nil {
+		return fmt.Errorf("failed to query existing commission tiers: %w", err)
+	}
+	seenTiers := toStringSet(existingTierNames)
+	var missingTiers []models.CommissionTier
 	for _, t := range tiers {
-		var count int64
-		db.Model(&models.CommissionTier{}).Where("name = ?", t.Name).Count(&count)
-		if count == 0 {
-			if err := db.Create(&t).Error; err != nil {
-				return fmt.Errorf("failed to seed commission tier %s: %w", t.Name, err)
-			}
+		if !seenTiers[t.Name] {
+			missingTiers = append(missingTiers, t)
+		}
+	}
+	if len(missingTiers) > 0 {
+		if err := db.Create(&missingTiers).Error; err != nil {
+			return fmt.Errorf("failed to seed commission tiers: %w", err)
 		}
 	}
 	return nil
@@ -261,17 +467,31 @@ func seedCategories(db *gorm.DB) error {
 		{Slug: "food-drinks", Name: "Food & Drinks", Icon: "utensils", SortOrder: 12, IsActive: true},
 	}
 
+	var existingSlugs []string
+	if err := db.Model(&models.EventCategory{}).Pluck("slug", &existingSlugs).Error; err != nil {
+		return fmt.Errorf("failed to query existing categories: %w", err)
+	}
+	seenSlugs := toStringSet(existingSlugs)
+	var missing []models.EventCategory
 	for _, c := range categories {
-		var count int64
-		db.Model(&models.EventCategory{}).Where("slug = ?", c.Slug).Count(&count)
-		if count == 0 {
-			if err := db.Create(&c).Error; err != nil {
-				return fmt.Errorf("failed to seed category %s: %w", c.Slug, err)
-			}
-			appLogger.Info("Seeded category: ", c.Slug)
+		if !seenSlugs[c.Slug] {
+			missing = append(missing, c)
+		}
+	}
+	if len(missing) > 0 {
+		if err := db.Create(&missing).Error; err != nil {
+			return fmt.Errorf("failed to seed categories: %w", err)
 		}
 	}
 	return nil
+}
+
+func toStringSet(items []string) map[string]bool {
+	m := make(map[string]bool, len(items))
+	for _, item := range items {
+		m[item] = true
+	}
+	return m
 }
 
 // ==========================================================
@@ -491,12 +711,10 @@ func seedSampleEvents(db *gorm.DB) error {
 		},
 	}
 
-	for _, e := range events {
-		if err := db.Create(&e).Error; err != nil {
-			return fmt.Errorf("failed to seed event %s: %w", e.Slug, err)
-		}
-		appLogger.Info("Seeded event: ", e.Slug)
+	if err := db.Create(&events).Error; err != nil {
+		return fmt.Errorf("failed to seed sample events: %w", err)
 	}
+	appLogger.Infof("Seeded %d sample events", len(events))
 	return nil
 }
 

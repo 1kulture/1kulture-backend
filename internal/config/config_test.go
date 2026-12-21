@@ -38,4 +38,22 @@ func TestLoadConfig_RenderPortFallbackAndOverride(t *testing.T) {
 			t.Fatalf("expected SERVER_PORT=9090 to win over PORT, got %q", cfg.Server.Port)
 		}
 	})
+
+	t.Run("RENDER enforces 0.0.0.0 over localhost and binds PORT", func(t *testing.T) {
+		setupRequired()
+		t.Setenv("RENDER", "true")
+		t.Setenv("PORT", "10000")
+		t.Setenv("SERVER_PORT", "8080")
+		t.Setenv("SERVER_HOST", "127.0.0.1")
+		cfg, err := LoadConfig()
+		if err != nil {
+			t.Fatalf("LoadConfig failed: %v", err)
+		}
+		if cfg.Server.Host != "0.0.0.0" {
+			t.Fatalf("expected RENDER=true to normalize loopback host to 0.0.0.0, got %q", cfg.Server.Host)
+		}
+		if cfg.Server.Port != "10000" {
+			t.Fatalf("expected RENDER=true to bind Render PORT 10000, got %q", cfg.Server.Port)
+		}
+	})
 }

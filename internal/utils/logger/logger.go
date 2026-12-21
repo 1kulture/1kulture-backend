@@ -2,6 +2,7 @@ package logger
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"runtime"
@@ -39,14 +40,20 @@ func Init(environment string) {
 			PrettyPrint:     false,
 		})
 
-		// Configure log rotation for production
-		Log.SetOutput(&lumberjack.Logger{
-			Filename:   "logs/app.log",
-			MaxSize:    100, // megabytes
-			MaxBackups: 30,
-			MaxAge:     28, // days
-			Compress:   true,
-		})
+		// Always stream production logs to stdout for container platforms (Render, Docker),
+		// and tee to rotating log file when the logs directory is writable.
+		if err := os.MkdirAll("logs", 0o755); err == nil {
+			fileLogger := &lumberjack.Logger{
+				Filename:   "logs/app.log",
+				MaxSize:    100, // megabytes
+				MaxBackups: 30,
+				MaxAge:     28, // days
+				Compress:   true,
+			}
+			Log.SetOutput(io.MultiWriter(os.Stdout, fileLogger))
+		} else {
+			Log.SetOutput(os.Stdout)
+		}
 	} else {
 		Log.SetLevel(logrus.DebugLevel)
 		Log.SetFormatter(&logrus.TextFormatter{
