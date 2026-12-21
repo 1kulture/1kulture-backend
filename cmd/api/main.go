@@ -138,14 +138,13 @@ func main() {
 	}
 	defer app.closeDatabase()
 
-	// Initialize Redis (optional)
+	// Initialize Redis (optional — uses in-memory rate limiting when absent or unreachable unless REDIS_REQUIRED=true)
 	if err := app.initRedis(); err != nil {
-		if cfg.App.Environment == "production" {
+		if os.Getenv("REDIS_REQUIRED") == "true" {
 			logger.Fatal("Failed to initialize Redis:", err)
-		} else {
-			logger.Warning("Redis not available, continuing without it: ", err)
-			app.redis = nil
 		}
+		logger.Warning("Redis not available, continuing with in-memory rate limiting: ", err)
+		app.redis = nil
 	}
 	defer app.closeRedis()
 
@@ -208,19 +207,29 @@ func (app *Application) closeDatabase() {
 
 func (app *Application) initRedis() error {
 	if app.config.Redis.Host == "" {
-		logger.Info("Redis host not configured, skipping Redis")
+		logger.Info("Redis host not configured, skipping Redis (using in-memory rate limiting)")
+		app.redis = nil
 		return nil
 	}
-	app.redis = redis.NewClient(&redis.Options{
-		Addr:     fmt.Sprintf("%s:%s", app.config.Redis.Host, app.config.Redis.Port),
-		Password: app.config.Redis.Password,
-		DB:       app.config.Redis.DB,
+	port := app.config.Redis.Port
+	if port == "" {
+		port = "6379"
+	}
+	client := redis.NewClient(&redis.Options{
+		Addr:        fmt.Sprintf("%s:%s", app.config.Redis.Host, port),
+		Password:    app.config.Redis.Password,
+		DB:          app.config.Redis.DB,
+		DialTimeout: 2 * time.Second,
+		MaxRetries:  1,
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if err := app.redis.Ping(ctx).Err(); err != nil {
+	if err := client.Ping(ctx).Err(); err != nil {
+		_ = client.Close()
+		app.redis = nil
 		return fmt.Errorf("failed to connect to Redis: %w", err)
 	}
+	app.redis = client
 	logger.Info("Redis connected successfully")
 	return nil
 }
