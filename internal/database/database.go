@@ -16,27 +16,41 @@ import (
 
 var DB *gorm.DB
 
-func Init(cfg *config.Config) error {
-	var err error
-
-	// Configure GORM logger
-	gormLogger := logger.New(
+func newGormLogger(environment string) logger.Interface {
+	return logger.New(
 		log.New(os.Stdout, "\r\n", log.LstdFlags),
 		logger.Config{
 			SlowThreshold:             time.Second,
-			LogLevel:                  getLogLevel(cfg.Environment),
+			LogLevel:                  getLogLevel(environment),
 			IgnoreRecordNotFoundError: true,
-			Colorful:                  cfg.Environment != "production",
+			Colorful:                  environment != "production",
 		},
 	)
+}
 
-	// Open database connection
-	DB, err = gorm.Open(postgres.Open(cfg.GetDSN()), &gorm.Config{
-		Logger:                                   gormLogger,
-		PrepareStmt:                              true,
+func newPostgresDialector(dsn string) gorm.Dialector {
+	// PreferSimpleProtocol disables pgx implicit prepared-statement caching
+	// so pooled connections (PgBouncer / Supavisor transaction mode) do not fail with SQLSTATE 42P05.
+	return postgres.New(postgres.Config{
+		DSN:                  dsn,
+		PreferSimpleProtocol: true,
+	})
+}
+
+func newGormConfig(environment string) *gorm.Config {
+	return &gorm.Config{
+		Logger:                                   newGormLogger(environment),
+		PrepareStmt:                              false,
 		SkipDefaultTransaction:                   false,
 		DisableForeignKeyConstraintWhenMigrating: false,
-	})
+	}
+}
+
+func Init(cfg *config.Config) error {
+	var err error
+
+	// Open database connection
+	DB, err = gorm.Open(newPostgresDialector(cfg.GetDSN()), newGormConfig(cfg.Environment))
 	if err != nil {
 		return fmt.Errorf("failed to connect to database: %w", err)
 	}

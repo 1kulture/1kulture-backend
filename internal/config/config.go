@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/spf13/viper"
@@ -198,7 +199,11 @@ func setDefaults() {
 	viper.SetDefault("APP_NAME", "1Kulture")
 	viper.SetDefault("APP_VERSION", "1.0.0")
 	viper.SetDefault("ENVIRONMENT", "development")
-	viper.SetDefault("SERVER_PORT", "8080")
+	defaultPort := os.Getenv("PORT")
+	if defaultPort == "" {
+		defaultPort = "8080"
+	}
+	viper.SetDefault("SERVER_PORT", defaultPort)
 	viper.SetDefault("SERVER_HOST", "0.0.0.0")
 	viper.SetDefault("DB_SSLMODE", "disable")
 	viper.SetDefault("DB_TIMEZONE", "UTC")
