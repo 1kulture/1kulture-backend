@@ -1006,6 +1006,17 @@ definitions:
     type: object
   requests.ResendVerificationRequest:
     properties:
+      channel:
+        description: 'Optional OTP purpose/channel: signup (default), email_verification,
+          password_reset, forgot_password, reset_password, or change_password.'
+        enum:
+        - signup
+        - email_verification
+        - password_reset
+        - forgot_password
+        - reset_password
+        - change_password
+        type: string
       email:
         maxLength: 255
         type: string
@@ -1426,6 +1437,17 @@ definitions:
     type: object
   requests.VerifyEmailRequest:
     properties:
+      channel:
+        description: 'Optional OTP purpose/channel: signup (default), email_verification,
+          password_reset, forgot_password, reset_password, or change_password.'
+        enum:
+        - signup
+        - email_verification
+        - password_reset
+        - forgot_password
+        - reset_password
+        - change_password
+        type: string
       code:
         type: string
       email:
@@ -4069,10 +4091,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: 'Screen: Verification OTP > Resend Code. Issues a fresh 4-digit
-        OTP for unverified accounts.'
+      description: 'Screen: Verification OTP > Resend Code. Re-sends a fresh 4-digit
+        OTP for `channel`: ''signup'' (default) or ''password_reset'' / ''change_password''.'
       parameters:
-      - description: Email address
+      - description: Email address and optional channel
         in: body
         name: request
         required: true
@@ -4082,11 +4104,15 @@ paths:
       - application/json
       responses:
         "200":
-          description: Verification code sent
+          description: OTP code sent
           schema:
             $ref: '#/definitions/responses.Response'
         "400":
           description: Bad request
+          schema:
+            $ref: '#/definitions/responses.ErrorResponse'
+        "404":
+          description: User not found
           schema:
             $ref: '#/definitions/responses.ErrorResponse'
         "409":
@@ -4101,7 +4127,7 @@ paths:
           description: Internal server error
           schema:
             $ref: '#/definitions/responses.ErrorResponse'
-      summary: '[Step 2b] Resend email verification OTP'
+      summary: '[Step 2b] Resend OTP code by channel'
       tags:
       - 01 · Onboarding & Auth
   /auth/reset-password:
@@ -4223,10 +4249,12 @@ paths:
     post:
       consumes:
       - application/json
-      description: 'Screen: Verification OTP. Verifies email address using the 4-digit
-        code sent at sign-up. Next: sign in via POST /auth/signin.'
+      description: 'Screen: Verification OTP. Validates 4-digit OTP by optional `channel`
+        (''signup'' default, ''email_verification'', ''password_reset'', ''forgot_password'',
+        ''reset_password'', or ''change_password''). Next: sign in via POST /auth/signin
+        (for signup) or POST /auth/reset-password (for password_reset/change_password).'
       parameters:
-      - description: Email and 4-digit code
+      - description: Email, 4-digit code, and optional channel
         in: body
         name: request
         required: true
@@ -4236,7 +4264,7 @@ paths:
       - application/json
       responses:
         "200":
-          description: Email verified
+          description: OTP verified (returns channel)
           schema:
             $ref: '#/definitions/responses.Response'
         "400":
@@ -4255,7 +4283,48 @@ paths:
           description: Internal server error
           schema:
             $ref: '#/definitions/responses.ErrorResponse'
-      summary: '[Step 2] Verify email with 4-digit OTP'
+      summary: '[Step 2] Verify email or password-flow OTP'
+      tags:
+      - 01 · Onboarding & Auth
+  /auth/verify-otp:
+    post:
+      consumes:
+      - application/json
+      description: 'Screen: Shared Verification OTP modal. Unified OTP verifier supporting
+        `channel`: ''signup'' (default), ''email_verification'', ''password_reset'',
+        ''forgot_password'', ''reset_password'', or ''change_password''.'
+      parameters:
+      - description: Email, 4-digit code, and channel
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/requests.VerifyEmailRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OTP verified (returns channel)
+          schema:
+            $ref: '#/definitions/responses.Response'
+        "400":
+          description: Invalid or expired code
+          schema:
+            $ref: '#/definitions/responses.ErrorResponse'
+        "409":
+          description: Email already verified
+          schema:
+            $ref: '#/definitions/responses.ErrorResponse'
+        "422":
+          description: Field validation error
+          schema:
+            $ref: '#/definitions/responses.ErrorResponse'
+        "500":
+          description: Internal server error
+          schema:
+            $ref: '#/definitions/responses.ErrorResponse'
+      summary: '[Step 2 / Recovery 2] Verify OTP by channel (signup / password_reset
+        / change_password)'
       tags:
       - 01 · Onboarding & Auth
   /auth/verify-password-reset:
@@ -9271,6 +9340,73 @@ paths:
       summary: '[Step 3] Check KYC verification status'
       tags:
       - 06 · Host Onboarding & Dashboard
+  /users/me:
+    get:
+      consumes:
+      - application/json
+      description: 'Screen: App Bootstrap / Profile. Alias of GET /users/profile returning
+        full user details, roles, and verification state for the authenticated Bearer
+        token.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Current user retrieved
+          schema:
+            $ref: '#/definitions/responses.UserResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.ErrorResponse'
+        "404":
+          description: User not found
+          schema:
+            $ref: '#/definitions/responses.ErrorResponse'
+        "500":
+          description: Internal server error
+          schema:
+            $ref: '#/definitions/responses.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: '[Step 3b] Fetch current authenticated user (/users/me)'
+      tags:
+      - 01 · Onboarding & Auth
+    put:
+      consumes:
+      - application/json
+      description: 'Screen: Profile > Edit Profile. Alias of PUT /users/profile updating
+        name, phone number, and avatar URL.'
+      parameters:
+      - description: Updated profile fields
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/requests.UpdateProfileRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: User updated
+          schema:
+            $ref: '#/definitions/responses.UserResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.ErrorResponse'
+        "422":
+          description: Field validation error
+          schema:
+            $ref: '#/definitions/responses.ErrorResponse'
+        "500":
+          description: Internal server error
+          schema:
+            $ref: '#/definitions/responses.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: '[Step 2b] Update current authenticated user (/users/me)'
+      tags:
+      - 12 · Notifications & User Profile
   /users/me/interests:
     get:
       consumes:

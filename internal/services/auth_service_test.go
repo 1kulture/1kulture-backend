@@ -297,6 +297,14 @@ func TestAuthService_ForgotPasswordAndResendVerificationWithoutSMTP(t *testing.T
 	if reset == nil || len(reset.Token) != 4 {
 		t.Fatalf("expected 4-digit password reset token persisted, got %+v", reset)
 	}
+	// Verify via channel="change_password" (shared VerifyEmail/VerifyOTP path) before resetting password.
+	if err := authSvc.VerifyEmail(context.Background(), &requests.VerifyEmailRequest{
+		Email:   "anietiejesse+1@gmail.com",
+		Code:    reset.Token,
+		Channel: "change_password",
+	}); err != nil {
+		t.Fatalf("expected VerifyEmail with channel=change_password to verify password reset OTP: %v", err)
+	}
 	if err := authSvc.VerifyPasswordResetOTP(context.Background(), &requests.VerifyPasswordResetOTPRequest{
 		Email: "anietiejesse+1@gmail.com",
 		Code:  reset.Token,
@@ -318,7 +326,18 @@ func TestAuthService_ForgotPasswordAndResendVerificationWithoutSMTP(t *testing.T
 		t.Fatalf("expected ForgotPassword for missing email to succeed, got %v", err)
 	}
 
-	// 2. ResendVerification stores fresh OTP and succeeds even without SMTP/template files.
+	// 2. ResendVerification supports channel="password_reset" (dispatches reset OTP even if already verified)
+	now := time.Now()
+	userRepo.users["anietiejesse+1@gmail.com"].EmailVerifiedAt = &now
+	if err := authSvc.ResendVerification(context.Background(), &requests.ResendVerificationRequest{
+		Email:   "anietiejesse+1@gmail.com",
+		Channel: "password_reset",
+	}); err != nil {
+		t.Fatalf("expected ResendVerification with channel=password_reset to succeed: %v", err)
+	}
+
+	// 3. ResendVerification default signup channel stores fresh OTP and succeeds without SMTP/templates.
+	userRepo.users["anietiejesse+1@gmail.com"].EmailVerifiedAt = nil
 	if err := authSvc.ResendVerification(context.Background(), &requests.ResendVerificationRequest{
 		Email: "AnietieJesse+1@gmail.com",
 	}); err != nil {
@@ -328,8 +347,7 @@ func TestAuthService_ForgotPasswordAndResendVerificationWithoutSMTP(t *testing.T
 		t.Fatalf("expected 4-digit email verification code persisted, got %+v", emailVerifRepo.items)
 	}
 
-	// Verified account returns clean conflict message instead of 500.
-	now := time.Now()
+	// Verified account on signup channel returns clean conflict message instead of 500.
 	userRepo.users["anietiejesse+1@gmail.com"].EmailVerifiedAt = &now
 	if err := authSvc.ResendVerification(context.Background(), &requests.ResendVerificationRequest{
 		Email: "anietiejesse+1@gmail.com",

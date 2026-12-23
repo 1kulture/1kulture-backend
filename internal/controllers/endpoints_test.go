@@ -708,6 +708,7 @@ func newHarness(t *testing.T) *testHarness {
 			auth.POST("/signup", authCtrl.SignUp)
 			auth.POST("/signin", authCtrl.SignIn)
 			auth.POST("/verify-email", authCtrl.VerifyEmail)
+			auth.POST("/verify-otp", authCtrl.VerifyOTP)
 			auth.POST("/resend-verification", authCtrl.ResendVerification)
 			auth.POST("/refresh-token", authCtrl.RefreshToken)
 			auth.POST("/logout", authCtrl.Logout)
@@ -741,6 +742,8 @@ func newHarness(t *testing.T) *testHarness {
 		prot.Use(middleware.AuthMiddleware(jwtMgr))
 		{
 			u := prot.Group("/users")
+			u.GET("/me", userCtrl.GetMe)
+			u.PUT("/me", userCtrl.UpdateMe)
 			u.GET("/profile", userCtrl.GetProfile)
 			u.PUT("/profile", userCtrl.UpdateProfile)
 			u.POST("/role", userCtrl.UpdateRole)
@@ -944,7 +947,8 @@ func TestAll160Endpoints_HappyPathsAndFullSwaggerCoverage(t *testing.T) {
 		{"POST", "/api/v1/auth/signup", "POST /api/v1/auth/signup", "", `{"email":"a@b.com","password":"Password1!","first_name":"Jane","last_name":"Doe","accept_terms":true}`, 201},
 		{"POST", "/api/v1/auth/signin", "POST /api/v1/auth/signin", "", `{"email":"a@b.com","password":"Password1!"}`, 200},
 		{"POST", "/api/v1/auth/verify-email", "POST /api/v1/auth/verify-email", "", `{"email":"a@b.com","code":"1234"}`, 200},
-		{"POST", "/api/v1/auth/resend-verification", "POST /api/v1/auth/resend-verification", "", `{"email":"a@b.com"}`, 200},
+		{"POST", "/api/v1/auth/verify-otp", "POST /api/v1/auth/verify-otp", "", `{"email":"a@b.com","code":"1234","channel":"change_password"}`, 200},
+		{"POST", "/api/v1/auth/resend-verification", "POST /api/v1/auth/resend-verification", "", `{"email":"a@b.com","channel":"password_reset"}`, 200},
 		{"POST", "/api/v1/auth/refresh-token", "POST /api/v1/auth/refresh-token", "", `{"refresh_token":"` + h.sampleJWT + `"}`, 200},
 		{"POST", "/api/v1/auth/logout", "POST /api/v1/auth/logout", "", `{"refresh_token":"` + h.sampleJWT + `"}`, 200},
 		{"POST", "/api/v1/auth/forgot-password", "POST /api/v1/auth/forgot-password", "", `{"email":"a@b.com"}`, 200},
@@ -1070,6 +1074,8 @@ func TestAll160Endpoints_HappyPathsAndFullSwaggerCoverage(t *testing.T) {
 		{"PUT", "/api/v1/notifications/read-all", "PUT /api/v1/notifications/read-all", "user", "", 200},
 		{"PUT", "/api/v1/notifications/" + uid + "/read", "PUT /api/v1/notifications/:id/read", "user", "", 200},
 		{"DELETE", "/api/v1/notifications/" + uid, "DELETE /api/v1/notifications/:id", "user", "", 200},
+		{"GET", "/api/v1/users/me", "GET /api/v1/users/me", "user", "", 200},
+		{"PUT", "/api/v1/users/me", "PUT /api/v1/users/me", "user", `{"first_name":"Psalms","last_name":"Inyang"}`, 200},
 		{"GET", "/api/v1/users/profile", "GET /api/v1/users/profile", "user", "", 200},
 		{"PUT", "/api/v1/users/profile", "PUT /api/v1/users/profile", "user", `{"first_name":"Psalms","last_name":"Inyang"}`, 200},
 
@@ -1231,6 +1237,10 @@ func TestMVPEndpoints_AuthValidationPaginationAndErrorSafety(t *testing.T) {
 	badPayBody := h.doReq("POST", "/api/v1/orders/"+uid+"/pay", h.userToken, `{"callback_url":"not-a-valid-url"}`)
 	if badPayBody.Code != 422 || !strings.Contains(badPayBody.Body.String(), "http://") {
 		t.Fatalf("expected clear URL 422 on initialize payment, got %d: %s", badPayBody.Code, badPayBody.Body.String())
+	}
+	badChannel := h.doReq("POST", "/api/v1/auth/verify-otp", "", `{"email":"a@b.com","code":"1234","channel":"bad_reason"}`)
+	if badChannel.Code != 422 || !strings.Contains(badChannel.Body.String(), "channel") {
+		t.Fatalf("expected clear 422 for invalid OTP channel, got %d: %s", badChannel.Code, badChannel.Body.String())
 	}
 
 	// 6. Service domain errors map cleanly & DB errors never leak raw SQL details

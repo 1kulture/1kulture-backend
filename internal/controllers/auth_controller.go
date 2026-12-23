@@ -1,6 +1,8 @@
 package controllers
 
 import (
+	"strings"
+
 	"github.com/gin-gonic/gin"
 
 	"github.com/1kulture/1kulture-backend/internal/requests"
@@ -88,20 +90,20 @@ func (c *AuthController) SignIn(ctx *gin.Context) {
 	response.OK(ctx, "Signed in successfully", result)
 }
 
-// VerifyEmail godoc
-// @Summary [Step 2] Verify email with 4-digit OTP
-// @Description Screen: Verification OTP. Verifies email address using the 4-digit code sent at sign-up. Next: sign in via POST /auth/signin.
-// @Tags 01 · Onboarding & Auth
-// @Accept json
-// @Produce json
-// @Param request body requests.VerifyEmailRequest true "Email and 4-digit code"
-// @Success 200 {object} responses.Response "Email verified"
-// @Failure 400 {object} responses.ErrorResponse "Invalid or expired code"
-// @Failure 409 {object} responses.ErrorResponse "Email already verified"
-// @Failure 422 {object} responses.ErrorResponse "Field validation error"
-// @Failure 500 {object} responses.ErrorResponse "Internal server error"
-// @Router /auth/verify-email [post]
-func (c *AuthController) VerifyEmail(ctx *gin.Context) {
+func resolvedChannelLabel(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "signup", "email_verification":
+		return "signup"
+	case "password_reset", "forgot_password", "reset_password":
+		return "password_reset"
+	case "change_password":
+		return "change_password"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
+func (c *AuthController) handleVerifyOTP(ctx *gin.Context) {
 	var req requests.VerifyEmailRequest
 	if !bindAndValidate(ctx, &req) {
 		return
@@ -113,18 +115,61 @@ func (c *AuthController) VerifyEmail(ctx *gin.Context) {
 		return
 	}
 
-	response.OK(ctx, "Email verified successfully", nil)
+	ch := resolvedChannelLabel(req.Channel)
+	msg := "Email verified successfully"
+	if ch != "signup" {
+		msg = "OTP verified successfully"
+	}
+	response.OK(ctx, msg, map[string]interface{}{
+		"verified": true,
+		"channel":  ch,
+	})
 }
 
-// ResendVerification godoc
-// @Summary [Step 2b] Resend email verification OTP
-// @Description Screen: Verification OTP > Resend Code. Issues a fresh 4-digit OTP for unverified accounts.
+// VerifyEmail godoc
+// @Summary [Step 2] Verify email or password-flow OTP
+// @Description Screen: Verification OTP. Validates 4-digit OTP by optional `channel` ('signup' default, 'email_verification', 'password_reset', 'forgot_password', 'reset_password', or 'change_password'). Next: sign in via POST /auth/signin (for signup) or POST /auth/reset-password (for password_reset/change_password).
 // @Tags 01 · Onboarding & Auth
 // @Accept json
 // @Produce json
-// @Param request body requests.ResendVerificationRequest true "Email address"
-// @Success 200 {object} responses.Response "Verification code sent"
+// @Param request body requests.VerifyEmailRequest true "Email, 4-digit code, and optional channel"
+// @Success 200 {object} responses.Response "OTP verified (returns channel)"
+// @Failure 400 {object} responses.ErrorResponse "Invalid or expired code"
+// @Failure 409 {object} responses.ErrorResponse "Email already verified"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
+// @Failure 500 {object} responses.ErrorResponse "Internal server error"
+// @Router /auth/verify-email [post]
+func (c *AuthController) VerifyEmail(ctx *gin.Context) {
+	c.handleVerifyOTP(ctx)
+}
+
+// VerifyOTP godoc
+// @Summary [Step 2 / Recovery 2] Verify OTP by channel (signup / password_reset / change_password)
+// @Description Screen: Shared Verification OTP modal. Unified OTP verifier supporting `channel`: 'signup' (default), 'email_verification', 'password_reset', 'forgot_password', 'reset_password', or 'change_password'.
+// @Tags 01 · Onboarding & Auth
+// @Accept json
+// @Produce json
+// @Param request body requests.VerifyEmailRequest true "Email, 4-digit code, and channel"
+// @Success 200 {object} responses.Response "OTP verified (returns channel)"
+// @Failure 400 {object} responses.ErrorResponse "Invalid or expired code"
+// @Failure 409 {object} responses.ErrorResponse "Email already verified"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
+// @Failure 500 {object} responses.ErrorResponse "Internal server error"
+// @Router /auth/verify-otp [post]
+func (c *AuthController) VerifyOTP(ctx *gin.Context) {
+	c.handleVerifyOTP(ctx)
+}
+
+// ResendVerification godoc
+// @Summary [Step 2b] Resend OTP code by channel
+// @Description Screen: Verification OTP > Resend Code. Re-sends a fresh 4-digit OTP for `channel`: 'signup' (default) or 'password_reset' / 'change_password'.
+// @Tags 01 · Onboarding & Auth
+// @Accept json
+// @Produce json
+// @Param request body requests.ResendVerificationRequest true "Email address and optional channel"
+// @Success 200 {object} responses.Response "OTP code sent"
 // @Failure 400 {object} responses.ErrorResponse "Bad request"
+// @Failure 404 {object} responses.ErrorResponse "User not found"
 // @Failure 409 {object} responses.ErrorResponse "Email already verified"
 // @Failure 422 {object} responses.ErrorResponse "Field validation error"
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
@@ -141,7 +186,10 @@ func (c *AuthController) ResendVerification(ctx *gin.Context) {
 		return
 	}
 
-	response.OK(ctx, "Verification code sent successfully", nil)
+	response.OK(ctx, "Verification code sent successfully", map[string]interface{}{
+		"sent":    true,
+		"channel": resolvedChannelLabel(req.Channel),
+	})
 }
 
 // RefreshToken godoc

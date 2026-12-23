@@ -49,6 +49,39 @@ func (c *UserController) GetProfile(ctx *gin.Context) {
 	response.OK(ctx, "Profile retrieved successfully", result)
 }
 
+// GetMe godoc
+// @Summary [Step 3b] Fetch current authenticated user (/users/me)
+// @Description Screen: App Bootstrap / Profile. Alias of GET /users/profile returning full user details, roles, and verification state for the authenticated Bearer token.
+// @Tags 01 · Onboarding & Auth
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} responses.UserResponse "Current user retrieved"
+// @Failure 401 {object} responses.ErrorResponse "Unauthorized"
+// @Failure 404 {object} responses.ErrorResponse "User not found"
+// @Failure 500 {object} responses.ErrorResponse "Internal server error"
+// @Router /users/me [get]
+func (c *UserController) GetMe(ctx *gin.Context) {
+	c.GetProfile(ctx)
+}
+
+// UpdateMe godoc
+// @Summary [Step 2b] Update current authenticated user (/users/me)
+// @Description Screen: Profile > Edit Profile. Alias of PUT /users/profile updating name, phone number, and avatar URL.
+// @Tags 12 · Notifications & User Profile
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body requests.UpdateProfileRequest true "Updated profile fields"
+// @Success 200 {object} responses.UserResponse "User updated"
+// @Failure 401 {object} responses.ErrorResponse "Unauthorized"
+// @Failure 422 {object} responses.ErrorResponse "Field validation error"
+// @Failure 500 {object} responses.ErrorResponse "Internal server error"
+// @Router /users/me [put]
+func (c *UserController) UpdateMe(ctx *gin.Context) {
+	c.UpdateProfile(ctx)
+}
+
 // UpdateProfile godoc
 // @Summary [Step 2] Update my user profile
 // @Description Screen: Profile > Edit Profile. Updates name, phone number, and avatar URL.

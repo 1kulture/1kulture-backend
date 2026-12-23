@@ -48,16 +48,19 @@ Every failed validation or malformed JSON payload now returns structured, field-
 1. *(Guest browsing without sign-in)* Skip directly to **Screen 2 (`GET /api/v1/events`)**.
 2. **Create Account**: `POST /api/v1/auth/signup` — **Available (Fixed)**
    - Send `email`, `password` (`min=8`), `first_name`, `last_name`, optional `role` (`guest` | `event_manager` | `vendor`), `accept_terms: true`.
-3. **Verify OTP**: `POST /api/v1/auth/verify-email` — **Available (Fixed)**
-   - Next if code expired: `POST /api/v1/auth/resend-verification` — **Available (Fixed)**.
-4. **Sign In**: `POST /api/v1/auth/signin` — **Available (Fixed)**
-   - Save `access_token` (attach `Authorization: Bearer <token>`) & `refresh_token`.
+3. **Verify OTP (Channel-Aware)**:
+   - Shared OTP endpoint: `POST /api/v1/auth/verify-otp` — **New** (or `POST /api/v1/auth/verify-email` — **Available (Fixed)**)
+   - Pass `email`, 4-digit `code`, and optional `channel`: `"signup"` (default) | `"email_verification"` | `"password_reset"` | `"forgot_password"` | `"reset_password"` | `"change_password"`.
+   - Next if code expired: `POST /api/v1/auth/resend-verification` — **Available (Fixed)** (supports the same `channel` values so `"password_reset"` / `"change_password"` re-dispatches a password OTP).
+4. **Sign In & Fetch Current User**:
+   - Sign in: `POST /api/v1/auth/signin` — **Available (Fixed)** -> save `access_token` (`Authorization: Bearer <token>` or paste `<token>` directly in Swagger) & `refresh_token`.
+   - Fetch current user: `GET /api/v1/users/me` — **New** (alias of `GET /api/v1/users/profile`).
 5. **Event Interests Picker** *(post-signup / personalization)*:
    - Step 5a: `GET /api/v1/categories` — **Available** (renders category pills: Concerts, Parties, Tech, etc.)
-   - Step 5b: `PUT /api/v1/users/me/interests` — **Available (Fixed)** (saves chosen category slugs)
+   - Step 5b: `PUT /api/v1/users/me/interests` — **Available (Fixed)** (saves chosen category slugs cleanly on repeat saves)
    - Step 5c *(read back)*: `GET /api/v1/users/me/interests` — **Available**
-6. **Password Recovery / Session**:
-   - Forgot -> Verify OTP -> Reset: `POST /api/v1/auth/forgot-password` -> `POST /api/v1/auth/verify-password-reset` -> `POST /api/v1/auth/reset-password` — **Available (Fixed)**
+6. **Password Recovery / OTP Change / Session**:
+   - Forgot -> Verify OTP -> Reset: `POST /api/v1/auth/forgot-password` -> `POST /api/v1/auth/verify-otp` (with `"channel": "password_reset"` or `"change_password"`, or `POST /api/v1/auth/verify-password-reset`) -> `POST /api/v1/auth/reset-password` — **Available (Fixed)**
    - Refresh / Logout: `POST /api/v1/auth/refresh-token`, `POST /api/v1/auth/logout` — **Available (Fixed)**
 
 ---
@@ -249,7 +252,7 @@ Every failed validation or malformed JSON payload now returns structured, field-
 
 ### Screen 12: Notifications & Profile Settings (`12 · Notifications & User Profile`)
 1. `GET /api/v1/notifications`, `GET /api/v1/notifications/unread-count`, `PUT /api/v1/notifications/{id}/read`, `PUT /api/v1/notifications/read-all`, `DELETE /api/v1/notifications/{id}` — **Available (Fixed)**
-2. `GET /api/v1/users/profile`, `PUT /api/v1/users/profile` — **Available (Fixed)**
+2. `GET /api/v1/users/me` (**New**) / `GET /api/v1/users/profile` (**Available (Fixed)**), `PUT /api/v1/users/me` (**New**) / `PUT /api/v1/users/profile` (**Available (Fixed)**)
 3. `POST /api/v1/auth/change-password` — **Available (Fixed)**
 
 ---

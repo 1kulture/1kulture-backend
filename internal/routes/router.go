@@ -287,6 +287,7 @@ func SetupRouter(
 			authRoutes.POST("/signup", middleware.RateLimitMiddleware(redisClient, cfg.RateLimit), authController.SignUp)
 			authRoutes.POST("/signin", middleware.RateLimitMiddleware(redisClient, cfg.RateLimit), authController.SignIn)
 			authRoutes.POST("/verify-email", middleware.RateLimitMiddleware(redisClient, cfg.RateLimit), authController.VerifyEmail)
+			authRoutes.POST("/verify-otp", middleware.RateLimitMiddleware(redisClient, cfg.RateLimit), authController.VerifyOTP)
 			authRoutes.POST("/resend-verification", middleware.RateLimitMiddleware(redisClient, cfg.RateLimit), authController.ResendVerification)
 			authRoutes.POST("/refresh-token", middleware.RateLimitMiddleware(redisClient, cfg.RateLimit), authController.RefreshToken)
 			authRoutes.POST("/logout", authController.Logout)
@@ -353,6 +354,8 @@ func SetupRouter(
 			// Users
 			userRoutes := protectedRoutes.Group("/users")
 			{
+				userRoutes.GET("/me", userController.GetMe)
+				userRoutes.PUT("/me", userController.UpdateMe)
 				userRoutes.GET("/profile", userController.GetProfile)
 				userRoutes.PUT("/profile", userController.UpdateProfile)
 				userRoutes.POST("/role", userController.UpdateRole)

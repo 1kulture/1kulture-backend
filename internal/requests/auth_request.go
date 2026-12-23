@@ -18,6 +18,8 @@ type SignInRequest struct {
 type VerifyEmailRequest struct {
 	Email string `json:"email" validate:"required,email,max=255"`
 	Code  string `json:"code" validate:"required,len=4,numeric"`
+	// Optional OTP purpose/channel: signup (default), email_verification, password_reset, forgot_password, reset_password, or change_password.
+	Channel string `json:"channel" validate:"omitempty,oneof=signup email_verification password_reset forgot_password reset_password change_password"`
 }
 
 type VerifyPasswordResetOTPRequest struct {
@@ -27,6 +29,8 @@ type VerifyPasswordResetOTPRequest struct {
 
 type ResendVerificationRequest struct {
 	Email string `json:"email" validate:"required,email,max=255"`
+	// Optional OTP purpose/channel: signup (default), email_verification, password_reset, forgot_password, reset_password, or change_password.
+	Channel string `json:"channel" validate:"omitempty,oneof=signup email_verification password_reset forgot_password reset_password change_password"`
 }
 
 type RefreshTokenRequest struct {

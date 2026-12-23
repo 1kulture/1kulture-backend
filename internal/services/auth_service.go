@@ -68,6 +68,19 @@ func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
+func resolveOTPChannel(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "signup", "email_verification":
+		return "signup"
+	case "password_reset", "forgot_password", "reset_password":
+		return "password_reset"
+	case "change_password":
+		return "change_password"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
 func (s *authService) SignUp(ctx context.Context, req *requests.SignUpRequest) (*responses.AuthResponse, error) {
 	emailAddr := normalizeEmail(req.Email)
 	// Check if user already exists
@@ -236,6 +249,14 @@ func (s *authService) SignIn(ctx context.Context, req *requests.SignInRequest) (
 }
 
 func (s *authService) VerifyEmail(ctx context.Context, req *requests.VerifyEmailRequest) error {
+	switch resolveOTPChannel(req.Channel) {
+	case "password_reset", "change_password":
+		return s.VerifyPasswordResetOTP(ctx, &requests.VerifyPasswordResetOTPRequest{
+			Email: req.Email,
+			Code:  req.Code,
+		})
+	}
+
 	var err error
 	var verification *models.EmailVerification
 	emailAddr := normalizeEmail(req.Email)
@@ -308,6 +329,13 @@ func (s *authService) VerifyEmail(ctx context.Context, req *requests.VerifyEmail
 }
 
 func (s *authService) ResendVerification(ctx context.Context, req *requests.ResendVerificationRequest) error {
+	switch resolveOTPChannel(req.Channel) {
+	case "password_reset", "change_password":
+		return s.ForgotPassword(ctx, &requests.ForgotPasswordRequest{
+			Email: req.Email,
+		})
+	}
+
 	emailAddr := normalizeEmail(req.Email)
 	// Find user
 	user, err := s.userRepo.FindByEmail(ctx, emailAddr)

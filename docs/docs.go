@@ -1702,7 +1702,7 @@ const docTemplate = `{
         },
         "/auth/resend-verification": {
             "post": {
-                "description": "Screen: Verification OTP \u003e Resend Code. Issues a fresh 4-digit OTP for unverified accounts.",
+                "description": "Screen: Verification OTP \u003e Resend Code. Re-sends a fresh 4-digit OTP for ` + "`" + `channel` + "`" + `: 'signup' (default) or 'password_reset' / 'change_password'.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1712,10 +1712,10 @@ const docTemplate = `{
                 "tags": [
                     "01 · Onboarding \u0026 Auth"
                 ],
-                "summary": "[Step 2b] Resend email verification OTP",
+                "summary": "[Step 2b] Resend OTP code by channel",
                 "parameters": [
                     {
-                        "description": "Email address",
+                        "description": "Email address and optional channel",
                         "name": "request",
                         "in": "body",
                         "required": true,
@@ -1726,13 +1726,19 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "Verification code sent",
+                        "description": "OTP code sent",
                         "schema": {
                             "$ref": "#/definitions/responses.Response"
                         }
                     },
                     "400": {
                         "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/responses.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "User not found",
                         "schema": {
                             "$ref": "#/definitions/responses.ErrorResponse"
                         }
@@ -1928,7 +1934,7 @@ const docTemplate = `{
         },
         "/auth/verify-email": {
             "post": {
-                "description": "Screen: Verification OTP. Verifies email address using the 4-digit code sent at sign-up. Next: sign in via POST /auth/signin.",
+                "description": "Screen: Verification OTP. Validates 4-digit OTP by optional ` + "`" + `channel` + "`" + ` ('signup' default, 'email_verification', 'password_reset', 'forgot_password', 'reset_password', or 'change_password'). Next: sign in via POST /auth/signin (for signup) or POST /auth/reset-password (for password_reset/change_password).",
                 "consumes": [
                     "application/json"
                 ],
@@ -1938,10 +1944,10 @@ const docTemplate = `{
                 "tags": [
                     "01 · Onboarding \u0026 Auth"
                 ],
-                "summary": "[Step 2] Verify email with 4-digit OTP",
+                "summary": "[Step 2] Verify email or password-flow OTP",
                 "parameters": [
                     {
-                        "description": "Email and 4-digit code",
+                        "description": "Email, 4-digit code, and optional channel",
                         "name": "request",
                         "in": "body",
                         "required": true,
@@ -1952,7 +1958,65 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "Email verified",
+                        "description": "OTP verified (returns channel)",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Response"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid or expired code",
+                        "schema": {
+                            "$ref": "#/definitions/responses.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Email already verified",
+                        "schema": {
+                            "$ref": "#/definitions/responses.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Field validation error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/verify-otp": {
+            "post": {
+                "description": "Screen: Shared Verification OTP modal. Unified OTP verifier supporting ` + "`" + `channel` + "`" + `: 'signup' (default), 'email_verification', 'password_reset', 'forgot_password', 'reset_password', or 'change_password'.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "01 · Onboarding \u0026 Auth"
+                ],
+                "summary": "[Step 2 / Recovery 2] Verify OTP by channel (signup / password_reset / change_password)",
+                "parameters": [
+                    {
+                        "description": "Email, 4-digit code, and channel",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/requests.VerifyEmailRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OTP verified (returns channel)",
                         "schema": {
                             "$ref": "#/definitions/responses.Response"
                         }
@@ -9564,6 +9628,107 @@ const docTemplate = `{
                 }
             }
         },
+        "/users/me": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Screen: App Bootstrap / Profile. Alias of GET /users/profile returning full user details, roles, and verification state for the authenticated Bearer token.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "01 · Onboarding \u0026 Auth"
+                ],
+                "summary": "[Step 3b] Fetch current authenticated user (/users/me)",
+                "responses": {
+                    "200": {
+                        "description": "Current user retrieved",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UserResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "User not found",
+                        "schema": {
+                            "$ref": "#/definitions/responses.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Screen: Profile \u003e Edit Profile. Alias of PUT /users/profile updating name, phone number, and avatar URL.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "12 · Notifications \u0026 User Profile"
+                ],
+                "summary": "[Step 2b] Update current authenticated user (/users/me)",
+                "parameters": [
+                    {
+                        "description": "Updated profile fields",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/requests.UpdateProfileRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "User updated",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UserResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Field validation error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/users/me/interests": {
             "get": {
                 "security": [
@@ -11778,6 +11943,18 @@ const docTemplate = `{
                 "email"
             ],
             "properties": {
+                "channel": {
+                    "description": "Optional OTP purpose/channel: signup (default), email_verification, password_reset, forgot_password, reset_password, or change_password.",
+                    "type": "string",
+                    "enum": [
+                        "signup",
+                        "email_verification",
+                        "password_reset",
+                        "forgot_password",
+                        "reset_password",
+                        "change_password"
+                    ]
+                },
                 "email": {
                     "type": "string",
                     "maxLength": 255
@@ -12352,6 +12529,18 @@ const docTemplate = `{
                 "email"
             ],
             "properties": {
+                "channel": {
+                    "description": "Optional OTP purpose/channel: signup (default), email_verification, password_reset, forgot_password, reset_password, or change_password.",
+                    "type": "string",
+                    "enum": [
+                        "signup",
+                        "email_verification",
+                        "password_reset",
+                        "forgot_password",
+                        "reset_password",
+                        "change_password"
+                    ]
+                },
                 "code": {
                     "type": "string"
                 },
