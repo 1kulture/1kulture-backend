@@ -50,23 +50,17 @@ func NewEventController(eventService serviceInterfaces.EventService,
 // @Router /events [post]
 func (c *EventController) Create(ctx *gin.Context) {
 	var req requests.EventCreateRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
-		return
-	}
-	actorID, ok := actorIDFromCtx(ctx)
+	actorID, ok := requireActorID(ctx)
 	if !ok {
-		response.Unauthorized(ctx, "Unauthenticated", nil)
 		return
 	}
 	res, err := c.eventService.Create(ctx.Request.Context(), actorID, &req)
 	if err != nil {
 		logger.WithRequest(ctx).Error("CreateEvent failed: ", err)
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Created(ctx, "Event created successfully", res)
@@ -361,32 +355,21 @@ func (c *EventController) GetBySlug(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id} [put]
 func (c *EventController) Update(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
 	var req requests.EventUpdateRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
-		return
-	}
-	actorID, ok := actorIDFromCtx(ctx)
+	actorID, ok := requireActorID(ctx)
 	if !ok {
-		response.Unauthorized(ctx, "Unauthenticated", nil)
 		return
 	}
 	res, err := c.eventService.Update(ctx.Request.Context(), actorID, id, &req)
 	if err != nil {
-		if err.Error() == "forbidden" {
-			response.Forbidden(ctx, "You cannot modify this event")
-			return
-		}
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Event updated successfully", res)
@@ -407,22 +390,16 @@ func (c *EventController) Update(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id} [delete]
 func (c *EventController) Delete(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
-	actorID, ok := actorIDFromCtx(ctx)
+	actorID, ok := requireActorID(ctx)
 	if !ok {
-		response.Unauthorized(ctx, "Unauthenticated", nil)
 		return
 	}
 	if err := c.eventService.Delete(ctx.Request.Context(), actorID, id); err != nil {
-		if err.Error() == "forbidden" {
-			response.Forbidden(ctx, "You cannot delete this event")
-			return
-		}
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Event deleted successfully", nil)
@@ -447,19 +424,17 @@ func (c *EventController) Delete(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/publish [post]
 func (c *EventController) Publish(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
-	actorID, ok := actorIDFromCtx(ctx)
+	actorID, ok := requireActorID(ctx)
 	if !ok {
-		response.Unauthorized(ctx, "Unauthenticated", nil)
 		return
 	}
 	res, err := c.eventService.Publish(ctx.Request.Context(), actorID, id)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Event published successfully", res)
@@ -480,19 +455,17 @@ func (c *EventController) Publish(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/unpublish [post]
 func (c *EventController) Unpublish(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
-	actorID, ok := actorIDFromCtx(ctx)
+	actorID, ok := requireActorID(ctx)
 	if !ok {
-		response.Unauthorized(ctx, "Unauthenticated", nil)
 		return
 	}
 	res, err := c.eventService.Unpublish(ctx.Request.Context(), actorID, id)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Event unpublished successfully", res)
@@ -515,28 +488,21 @@ func (c *EventController) Unpublish(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/cancel [post]
 func (c *EventController) Cancel(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
 	var req requests.EventCancelRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
-		return
-	}
-	actorID, ok := actorIDFromCtx(ctx)
+	actorID, ok := requireActorID(ctx)
 	if !ok {
-		response.Unauthorized(ctx, "Unauthenticated", nil)
 		return
 	}
 	res, err := c.eventService.Cancel(ctx.Request.Context(), actorID, id, &req)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Event cancelled successfully", res)
@@ -559,28 +525,21 @@ func (c *EventController) Cancel(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/postpone [post]
 func (c *EventController) Postpone(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
 	var req requests.EventPostponeRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
-		return
-	}
-	actorID, ok := actorIDFromCtx(ctx)
+	actorID, ok := requireActorID(ctx)
 	if !ok {
-		response.Unauthorized(ctx, "Unauthenticated", nil)
 		return
 	}
 	res, err := c.eventService.Postpone(ctx.Request.Context(), actorID, id, &req)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Event postponed successfully", res)
@@ -607,24 +566,21 @@ func (c *EventController) Postpone(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/occurrences [post]
 func (c *EventController) AddOccurrence(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
 	var req requests.OccurrenceCreateRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	actorID, _ := actorIDFromCtx(ctx)
 	res, err := c.eventService.AddOccurrence(ctx.Request.Context(), actorID, id, &req)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Created(ctx, "Occurrence added successfully", res)
@@ -642,14 +598,13 @@ func (c *EventController) AddOccurrence(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/occurrences [get]
 func (c *EventController) ListOccurrences(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
 	res, err := c.eventService.ListOccurrences(ctx.Request.Context(), id)
 	if err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Occurrences retrieved successfully", res)
@@ -673,29 +628,25 @@ func (c *EventController) ListOccurrences(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/occurrences/{occ_id} [put]
 func (c *EventController) UpdateOccurrence(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
-	occID, err := uuid.Parse(ctx.Param("occ_id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid occurrence id", nil)
+	occID, ok := parseUUIDParam(ctx, "occ_id", "occurrence")
+	if !ok {
 		return
 	}
 	var req requests.OccurrenceUpdateRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	actorID, _ := actorIDFromCtx(ctx)
 	res, err := c.eventService.UpdateOccurrence(ctx.Request.Context(), actorID, id, occID, &req)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Occurrence updated successfully", res)
@@ -717,19 +668,20 @@ func (c *EventController) UpdateOccurrence(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/occurrences/{occ_id} [delete]
 func (c *EventController) DeleteOccurrence(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
-	occID, err := uuid.Parse(ctx.Param("occ_id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid occurrence id", nil)
+	occID, ok := parseUUIDParam(ctx, "occ_id", "occurrence")
+	if !ok {
 		return
 	}
-	actorID, _ := actorIDFromCtx(ctx)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	if err := c.eventService.DeleteOccurrence(ctx.Request.Context(), actorID, id, occID); err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Occurrence deleted successfully", nil)
@@ -756,24 +708,21 @@ func (c *EventController) DeleteOccurrence(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/co-organizers [post]
 func (c *EventController) AddCoOrganizer(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
 	var req requests.CoOrganizerAddRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	actorID, _ := actorIDFromCtx(ctx)
 	res, err := c.eventService.AddCoOrganizer(ctx.Request.Context(), actorID, id, &req)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Created(ctx, "Co-organizer added successfully", res)
@@ -791,14 +740,13 @@ func (c *EventController) AddCoOrganizer(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/co-organizers [get]
 func (c *EventController) ListCoOrganizers(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
 	res, err := c.eventService.ListCoOrganizers(ctx.Request.Context(), id)
 	if err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Co-organizers retrieved successfully", res)
@@ -820,19 +768,20 @@ func (c *EventController) ListCoOrganizers(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/co-organizers/{user_id} [delete]
 func (c *EventController) RemoveCoOrganizer(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
-	userID, err := uuid.Parse(ctx.Param("user_id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid user id", nil)
+	userID, ok := parseUUIDParam(ctx, "user_id", "user")
+	if !ok {
 		return
 	}
-	actorID, _ := actorIDFromCtx(ctx)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	if err := c.eventService.RemoveCoOrganizer(ctx.Request.Context(), actorID, id, userID); err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Co-organizer removed successfully", nil)
@@ -859,24 +808,21 @@ func (c *EventController) RemoveCoOrganizer(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/staff [post]
 func (c *EventController) AddStaff(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
 	var req requests.StaffAddRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	actorID, _ := actorIDFromCtx(ctx)
 	res, err := c.eventService.AddStaff(ctx.Request.Context(), actorID, id, &req)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Created(ctx, "Staff added successfully", res)
@@ -894,14 +840,13 @@ func (c *EventController) AddStaff(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/staff [get]
 func (c *EventController) ListStaff(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
 	res, err := c.eventService.ListStaff(ctx.Request.Context(), id)
 	if err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Staff retrieved successfully", res)
@@ -923,19 +868,20 @@ func (c *EventController) ListStaff(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/staff/{user_id} [delete]
 func (c *EventController) RemoveStaff(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
-	userID, err := uuid.Parse(ctx.Param("user_id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid user id", nil)
+	userID, ok := parseUUIDParam(ctx, "user_id", "user")
+	if !ok {
 		return
 	}
-	actorID, _ := actorIDFromCtx(ctx)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	if err := c.eventService.RemoveStaff(ctx.Request.Context(), actorID, id, userID); err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Staff removed successfully", nil)
@@ -959,14 +905,16 @@ func (c *EventController) RemoveStaff(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/follow [post]
 func (c *EventController) FollowEvent(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
-	userID, _ := actorIDFromCtx(ctx)
+	userID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	if err := c.eventService.FollowEvent(ctx.Request.Context(), userID, id); err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Event followed successfully", nil)
@@ -986,14 +934,16 @@ func (c *EventController) FollowEvent(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/follow [delete]
 func (c *EventController) UnfollowEvent(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
-	userID, _ := actorIDFromCtx(ctx)
+	userID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	if err := c.eventService.UnfollowEvent(ctx.Request.Context(), userID, id); err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Event unfollowed successfully", nil)
@@ -1047,14 +997,16 @@ func (c *EventController) ListEventFollowers(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /organizers/{organizer_id}/follow [post]
 func (c *EventController) FollowOrganizer(ctx *gin.Context) {
-	organizerID, err := uuid.Parse(ctx.Param("organizer_id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid organizer id", nil)
+	organizerID, ok := parseUUIDParam(ctx, "organizer_id", "organizer")
+	if !ok {
 		return
 	}
-	userID, _ := actorIDFromCtx(ctx)
+	userID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	if err := c.eventService.FollowOrganizer(ctx.Request.Context(), userID, organizerID); err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Organizer followed successfully", nil)
@@ -1074,14 +1026,16 @@ func (c *EventController) FollowOrganizer(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /organizers/{organizer_id}/follow [delete]
 func (c *EventController) UnfollowOrganizer(ctx *gin.Context) {
-	organizerID, err := uuid.Parse(ctx.Param("organizer_id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid organizer id", nil)
+	organizerID, ok := parseUUIDParam(ctx, "organizer_id", "organizer")
+	if !ok {
 		return
 	}
-	userID, _ := actorIDFromCtx(ctx)
+	userID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	if err := c.eventService.UnfollowOrganizer(ctx.Request.Context(), userID, organizerID); err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Organizer unfollowed successfully", nil)
@@ -1105,23 +1059,17 @@ func (c *EventController) UnfollowOrganizer(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/share [post]
 func (c *EventController) RecordShare(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
 	var req requests.ShareRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
-		return
-	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 	res, err := c.eventService.RecordShare(ctx.Request.Context(), id, viewerIDFromCtx(ctx), &req, ctx.ClientIP(), ctx.Request.UserAgent())
 	if err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Created(ctx, "Share recorded successfully", res)

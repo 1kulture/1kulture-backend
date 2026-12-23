@@ -218,7 +218,7 @@ func (c *AuthController) ForgotPassword(ctx *gin.Context) {
 
 	if err := c.authService.ForgotPassword(ctx.Request.Context(), &req); err != nil {
 		logger.WithRequest(ctx).Error("ForgotPassword failed: ", err)
-		response.InternalServerError(ctx, "Failed to process request")
+		handleDomainError(ctx, err)
 		return
 	}
 

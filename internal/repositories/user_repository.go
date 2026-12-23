@@ -42,7 +42,7 @@ func (r *userRepository) FindByID(ctx context.Context, id uuid.UUID) (*models.Us
 
 func (r *userRepository) FindByEmail(ctx context.Context, email string) (*models.User, error) {
 	var user models.User
-	if err := r.db.WithContext(ctx).Preload("Roles").First(&user, "email = ?", email).Error; err != nil {
+	if err := r.db.WithContext(ctx).Preload("Roles").First(&user, "LOWER(email) = LOWER(?)", email).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil
 		}

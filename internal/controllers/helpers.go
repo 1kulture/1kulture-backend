@@ -130,13 +130,19 @@ func handleDomainError(ctx *gin.Context, err error) {
 		response.Unauthorized(ctx, msg, nil)
 	case lower == "forbidden" || strings.Contains(lower, "forbidden") || strings.Contains(lower, "not permitted") || strings.Contains(lower, "only organizers") || strings.Contains(lower, "only the "):
 		response.Forbidden(ctx, msg)
+	case strings.Contains(lower, "sqlstate 23505") || strings.Contains(lower, "duplicate key value"):
+		logger.WithRequest(ctx).Warnf("Unique constraint conflict: %v", err)
+		response.Conflict(ctx, "Resource already exists", nil)
+	case strings.Contains(lower, "sqlstate 23503") || strings.Contains(lower, "violates foreign key constraint"):
+		logger.WithRequest(ctx).Warnf("Foreign key constraint violation: %v", err)
+		response.BadRequest(ctx, "Referenced resource does not exist", nil)
+	case isInternalInfraError(lower):
+		logger.WithRequest(ctx).Errorf("Internal service error: %v", err)
+		response.InternalServerError(ctx, "An unexpected error occurred while processing your request")
 	case strings.HasSuffix(lower, "not found") || strings.Contains(lower, "not found for") || strings.HasPrefix(lower, "no ") && strings.Contains(lower, " found"):
 		response.NotFound(ctx, msg)
 	case strings.Contains(lower, "already ") || strings.Contains(lower, "duplicate"):
 		response.Conflict(ctx, msg, nil)
-	case isInternalInfraError(lower):
-		logger.WithRequest(ctx).Errorf("Internal service error: %v", err)
-		response.InternalServerError(ctx, "An unexpected error occurred while processing your request")
 	default:
 		response.BadRequest(ctx, msg, nil)
 	}
@@ -145,6 +151,7 @@ func handleDomainError(ctx *gin.Context, err error) {
 func isInternalInfraError(lower string) bool {
 	return strings.HasPrefix(lower, "failed to ") ||
 		strings.Contains(lower, "sqlstate") ||
+		strings.Contains(lower, "pq:") ||
 		strings.Contains(lower, "connection refused") ||
 		strings.Contains(lower, "deadlock")
 }

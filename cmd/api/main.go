@@ -45,7 +45,7 @@ import (
 // @securityDefinitions.apikey BearerAuth
 // @in header
 // @name Authorization
-// @description Type "Bearer" followed by a space and JWT token.
+// @description Paste your JWT access_token directly (or "Bearer <token>").
 
 // @tag.name 01 · Onboarding & Auth
 // @tag.description Screen flow: Splash -> Select Role -> Sign Up -> Verify Email OTP -> Sign In -> Pick Event Interests -> Reset Password.

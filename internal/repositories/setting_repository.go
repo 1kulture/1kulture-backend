@@ -77,7 +77,7 @@ func (r *settingRepository) Upsert(ctx context.Context, setting *models.Setting)
 }
 
 func (r *settingRepository) Delete(ctx context.Context, key string) error {
-	if err := r.db.WithContext(ctx).Where("key = ?", key).Delete(&models.Setting{}).Error; err != nil {
+	if err := r.db.WithContext(ctx).Unscoped().Where("key = ?", key).Delete(&models.Setting{}).Error; err != nil {
 		return fmt.Errorf("failed to delete setting: %w", err)
 	}
 	return nil

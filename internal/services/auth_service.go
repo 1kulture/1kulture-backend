@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -63,9 +64,14 @@ func NewAuthService(
 	}
 }
 
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
 func (s *authService) SignUp(ctx context.Context, req *requests.SignUpRequest) (*responses.AuthResponse, error) {
+	emailAddr := normalizeEmail(req.Email)
 	// Check if user already exists
-	existingUser, err := s.userRepo.FindByEmail(ctx, req.Email)
+	existingUser, err := s.userRepo.FindByEmail(ctx, emailAddr)
 	if err != nil {
 		return nil, err
 	}
@@ -81,11 +87,11 @@ func (s *authService) SignUp(ctx context.Context, req *requests.SignUpRequest) (
 
 	// Create user
 	user := &models.User{
-		Email:        req.Email,
+		Email:        emailAddr,
 		PasswordHash: string(hashedPassword),
-		FirstName:    req.FirstName,
-		LastName:     req.LastName,
-		PhoneNumber:  req.PhoneNumber,
+		FirstName:    strings.TrimSpace(req.FirstName),
+		LastName:     strings.TrimSpace(req.LastName),
+		PhoneNumber:  strings.TrimSpace(req.PhoneNumber),
 		Status:       models.UserStatusPending,
 	}
 
@@ -153,8 +159,9 @@ func (s *authService) SignUp(ctx context.Context, req *requests.SignUpRequest) (
 }
 
 func (s *authService) SignIn(ctx context.Context, req *requests.SignInRequest) (*responses.AuthResponse, error) {
+	emailAddr := normalizeEmail(req.Email)
 	// Find user
-	user, err := s.userRepo.FindByEmail(ctx, req.Email)
+	user, err := s.userRepo.FindByEmail(ctx, emailAddr)
 	if err != nil {
 		return nil, err
 	}
@@ -231,13 +238,14 @@ func (s *authService) SignIn(ctx context.Context, req *requests.SignInRequest) (
 func (s *authService) VerifyEmail(ctx context.Context, req *requests.VerifyEmailRequest) error {
 	var err error
 	var verification *models.EmailVerification
+	emailAddr := normalizeEmail(req.Email)
 
 	// Fallback for testing when emails are not received
 	isTestingFallback := req.Code == "0000"
 
 	if !isTestingFallback {
 		// Find verification
-		verification, err = s.emailVerifRepo.FindByEmailAndCode(ctx, req.Email, req.Code)
+		verification, err = s.emailVerifRepo.FindByEmailAndCode(ctx, emailAddr, req.Code)
 		if err != nil {
 			return err
 		}
@@ -264,7 +272,7 @@ func (s *authService) VerifyEmail(ctx context.Context, req *requests.VerifyEmail
 	}
 
 	// Find user
-	user, err := s.userRepo.FindByEmail(ctx, req.Email)
+	user, err := s.userRepo.FindByEmail(ctx, emailAddr)
 	if err != nil {
 		return err
 	}
@@ -300,8 +308,9 @@ func (s *authService) VerifyEmail(ctx context.Context, req *requests.VerifyEmail
 }
 
 func (s *authService) ResendVerification(ctx context.Context, req *requests.ResendVerificationRequest) error {
+	emailAddr := normalizeEmail(req.Email)
 	// Find user
-	user, err := s.userRepo.FindByEmail(ctx, req.Email)
+	user, err := s.userRepo.FindByEmail(ctx, emailAddr)
 	if err != nil {
 		return err
 	}
@@ -332,9 +341,11 @@ func (s *authService) ResendVerification(ctx context.Context, req *requests.Rese
 		return err
 	}
 
-	// Send verification email
-	if err := s.emailService.SendVerificationEmail(user.Email, code); err != nil {
-		return fmt.Errorf("failed to send verification email: %w", err)
+	// Non-fatal if SMTP is not configured or unreachable — verification OTP is already stored.
+	if s.emailService != nil {
+		if err := s.emailService.SendVerificationEmail(user.Email, code); err != nil {
+			logger.Error("Failed to resend verification email: ", err)
+		}
 	}
 
 	return nil
@@ -441,8 +452,9 @@ func (s *authService) Logout(ctx context.Context, req *requests.LogoutRequest) e
 }
 
 func (s *authService) ForgotPassword(ctx context.Context, req *requests.ForgotPasswordRequest) error {
+	emailAddr := normalizeEmail(req.Email)
 	// Find user by email
-	user, err := s.userRepo.FindByEmail(ctx, req.Email)
+	user, err := s.userRepo.FindByEmail(ctx, emailAddr)
 	if err != nil {
 		return err
 	}
@@ -450,7 +462,7 @@ func (s *authService) ForgotPassword(ctx context.Context, req *requests.ForgotPa
 	// Don't reveal if user exists or not (security)
 	if user == nil {
 		logger.WithFields(map[string]interface{}{
-			"email": req.Email,
+			"email": emailAddr,
 		}).Info("Password reset requested for non-existent email")
 		return nil
 	}
@@ -472,10 +484,11 @@ func (s *authService) ForgotPassword(ctx context.Context, req *requests.ForgotPa
 		return err
 	}
 
-	// Send password reset email
-	if err := s.emailService.SendPasswordResetEmail(user.Email, resetToken); err != nil {
-		logger.Error("Failed to send password reset email: ", err)
-		return fmt.Errorf("failed to send password reset email: %w", err)
+	// Non-fatal if SMTP is not configured/unreachable — avoids leaking account existence via 500s.
+	if s.emailService != nil {
+		if err := s.emailService.SendPasswordResetEmail(user.Email, resetToken); err != nil {
+			logger.Error("Failed to send password reset email: ", err)
+		}
 	}
 
 	// Create audit log
@@ -489,7 +502,7 @@ func (s *authService) ForgotPassword(ctx context.Context, req *requests.ForgotPa
 
 func (s *authService) VerifyPasswordResetOTP(ctx context.Context, req *requests.VerifyPasswordResetOTPRequest) error {
 	// Find user
-	user, err := s.userRepo.FindByEmail(ctx, req.Email)
+	user, err := s.userRepo.FindByEmail(ctx, normalizeEmail(req.Email))
 	if err != nil {
 		return err
 	}
@@ -514,7 +527,7 @@ func (s *authService) VerifyPasswordResetOTP(ctx context.Context, req *requests.
 
 func (s *authService) ResetPassword(ctx context.Context, req *requests.ResetPasswordRequest) error {
 	// Find user
-	user, err := s.userRepo.FindByEmail(ctx, req.Email)
+	user, err := s.userRepo.FindByEmail(ctx, normalizeEmail(req.Email))
 	if err != nil {
 		return err
 	}

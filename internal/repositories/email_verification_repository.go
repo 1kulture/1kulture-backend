@@ -32,7 +32,7 @@ func (r *emailVerificationRepository) Create(ctx context.Context, verification *
 func (r *emailVerificationRepository) FindByEmailAndCode(ctx context.Context, email, code string) (*models.EmailVerification, error) {
 	var verification models.EmailVerification
 	if err := r.db.WithContext(ctx).
-		Where("email = ? AND code = ?", email, code).
+		Where("LOWER(email) = LOWER(?) AND code = ?", email, code).
 		Order("created_at DESC").
 		First(&verification).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {

@@ -98,7 +98,7 @@ func (r *organizerCommissionOverrideRepository) FindByOrganizer(ctx context.Cont
 }
 
 func (r *organizerCommissionOverrideRepository) Delete(ctx context.Context, organizerID uuid.UUID) error {
-	if err := r.db.WithContext(ctx).Where("organizer_id = ?", organizerID).Delete(&models.OrganizerCommissionOverride{}).Error; err != nil {
+	if err := r.db.WithContext(ctx).Unscoped().Where("organizer_id = ?", organizerID).Delete(&models.OrganizerCommissionOverride{}).Error; err != nil {
 		return fmt.Errorf("failed to delete organizer commission override: %w", err)
 	}
 	return nil

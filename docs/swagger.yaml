@@ -9836,7 +9836,7 @@ schemes:
 - https
 securityDefinitions:
   BearerAuth:
-    description: Type "Bearer" followed by a space and JWT token.
+    description: Paste your JWT access_token directly (or "Bearer <token>").
     in: header
     name: Authorization
     type: apiKey

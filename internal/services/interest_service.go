@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -60,23 +61,35 @@ func (s *interestService) GetMyInterests(ctx context.Context, userID uuid.UUID) 
 }
 
 func (s *interestService) UpdateMyInterests(ctx context.Context, userID uuid.UUID, req *requests.UpdateInterestsRequest) (*responses.UserInterestsResponse, error) {
+	// Normalize and deduplicate slugs while preserving order.
+	slugs := make([]string, 0, len(req.CategorySlugs))
+	seen := make(map[string]bool, len(req.CategorySlugs))
+	for _, raw := range req.CategorySlugs {
+		slug := strings.TrimSpace(raw)
+		if slug == "" || seen[slug] {
+			continue
+		}
+		seen[slug] = true
+		slugs = append(slugs, slug)
+	}
+
 	// Validate slugs exist
 	var categoryIDs []uuid.UUID
-	if len(req.CategorySlugs) > 0 {
-		cats, err := s.categoryRepo.FindBySlugs(ctx, req.CategorySlugs)
+	if len(slugs) > 0 {
+		cats, err := s.categoryRepo.FindBySlugs(ctx, slugs)
 		if err != nil {
 			return nil, err
 		}
-		if len(cats) != len(req.CategorySlugs) {
+		if len(cats) != len(slugs) {
 			// Some slugs were invalid — build a helpful error
 			found := make(map[string]bool, len(cats))
 			for _, c := range cats {
 				found[c.Slug] = true
 			}
 			var missing []string
-			for _, s := range req.CategorySlugs {
-				if !found[s] {
-					missing = append(missing, s)
+			for _, slug := range slugs {
+				if !found[slug] {
+					missing = append(missing, slug)
 				}
 			}
 			return nil, fmt.Errorf("invalid categories: %v", missing)

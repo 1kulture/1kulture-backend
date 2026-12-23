@@ -45,7 +45,7 @@ func (r *eventPartnershipConfigRepository) Update(ctx context.Context, cfg *mode
 }
 
 func (r *eventPartnershipConfigRepository) Delete(ctx context.Context, eventID uuid.UUID) error {
-	if err := r.db.WithContext(ctx).Where("event_id = ?", eventID).Delete(&models.EventPartnershipConfig{}).Error; err != nil {
+	if err := r.db.WithContext(ctx).Unscoped().Where("event_id = ?", eventID).Delete(&models.EventPartnershipConfig{}).Error; err != nil {
 		return fmt.Errorf("failed to delete partnership config: %w", err)
 	}
 	return nil

@@ -84,9 +84,10 @@ func NewUserInterestRepository(db *gorm.DB) repoInterfaces.UserInterestRepositor
 }
 
 // ReplaceForUser atomically replaces all interests for a user with the given set.
+// Uses Unscoped delete because UserInterest has a composite unique index on (user_id, category_id).
 func (r *userInterestRepository) ReplaceForUser(ctx context.Context, userID uuid.UUID, categoryIDs []uuid.UUID) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("user_id = ?", userID).Delete(&models.UserInterest{}).Error; err != nil {
+		if err := tx.Unscoped().Where("user_id = ?", userID).Delete(&models.UserInterest{}).Error; err != nil {
 			return fmt.Errorf("failed to clear interests: %w", err)
 		}
 		if len(categoryIDs) == 0 {

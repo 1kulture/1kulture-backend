@@ -82,6 +82,58 @@ func (s *stubAuditLogRepo) Create(ctx context.Context, l *models.AuditLog) error
 	return nil
 }
 
+type stubPasswordResetRepo struct {
+	interfaces.PasswordResetRepository
+	byUser map[uuid.UUID]*models.PasswordReset
+}
+
+func (s *stubPasswordResetRepo) Create(ctx context.Context, pr *models.PasswordReset) error {
+	if pr.ID == uuid.Nil {
+		pr.ID = uuid.New()
+	}
+	s.byUser[pr.UserID] = pr
+	return nil
+}
+
+func (s *stubPasswordResetRepo) FindByUserID(ctx context.Context, uid uuid.UUID) (*models.PasswordReset, error) {
+	return s.byUser[uid], nil
+}
+
+func (s *stubPasswordResetRepo) MarkAsUsed(ctx context.Context, id uuid.UUID, usedAt time.Time) error {
+	for _, pr := range s.byUser {
+		if pr.ID == id {
+			pr.UsedAt = &usedAt
+		}
+	}
+	return nil
+}
+
+func (s *stubUserRepo) UpdatePassword(ctx context.Context, id uuid.UUID, hash string) error {
+	for _, u := range s.users {
+		if u.ID == id {
+			u.PasswordHash = hash
+		}
+	}
+	return nil
+}
+
+func (s *stubRefreshTokenRepo) RevokeAllForUser(ctx context.Context, uid uuid.UUID) error {
+	return nil
+}
+
+type memEmailVerifRepo struct {
+	interfaces.EmailVerificationRepository
+	items []*models.EmailVerification
+}
+
+func (s *memEmailVerifRepo) Create(ctx context.Context, v *models.EmailVerification) error {
+	if v.ID == uuid.Nil {
+		v.ID = uuid.New()
+	}
+	s.items = append(s.items, v)
+	return nil
+}
+
 func TestAuthService_SignUp(t *testing.T) {
 	cfg := &config.Config{
 		Security: config.SecurityConfig{
@@ -188,5 +240,100 @@ func TestAuthService_SignIn(t *testing.T) {
 	}
 	if resp.User.Email != "test@example.com" {
 		t.Errorf("expected email to match")
+	}
+}
+
+func TestAuthService_ForgotPasswordAndResendVerificationWithoutSMTP(t *testing.T) {
+	t.Setenv("ENVIRONMENT", "production")
+
+	cfg := &config.Config{
+		Security: config.SecurityConfig{
+			BCryptCost:           bcrypt.MinCost,
+			VerificationTimeout:  30 * time.Minute,
+			PasswordResetTimeout: time.Hour,
+		},
+	}
+	jwtManager := jwt.NewJWTManager("secret", "refresh", "issuer", "aud", 15*time.Minute, 24*time.Hour)
+
+	// Unconfigured SMTP + nonexistent TemplatesPath replicates Render without SMTP configured.
+	emailService := email.NewEmailService(&config.EmailConfig{
+		TemplatesPath: "/nonexistent/templates",
+	})
+
+	userID := uuid.New()
+	userRepo := &stubUserRepo{
+		users: map[string]*models.User{
+			"anietiejesse+1@gmail.com": {
+				BaseModel: models.BaseModel{ID: userID},
+				Email:     "anietiejesse+1@gmail.com",
+				Status:    models.UserStatusPending,
+			},
+		},
+	}
+	passwordResetRepo := &stubPasswordResetRepo{byUser: make(map[uuid.UUID]*models.PasswordReset)}
+	emailVerifRepo := &memEmailVerifRepo{}
+
+	authSvc := NewAuthService(
+		userRepo,
+		&stubRoleRepo{},
+		passwordResetRepo,
+		&stubRefreshTokenRepo{},
+		emailVerifRepo,
+		&stubAuditLogRepo{},
+		jwtManager,
+		emailService,
+		cfg,
+		nil,
+	)
+
+	// 1. ForgotPassword succeeds instead of returning 500 when SMTP/templates are unavailable,
+	// persists OTP, and completes VerifyPasswordResetOTP + ResetPassword.
+	if err := authSvc.ForgotPassword(context.Background(), &requests.ForgotPasswordRequest{
+		Email: "AnietieJesse+1@gmail.com",
+	}); err != nil {
+		t.Fatalf("expected ForgotPassword to succeed gracefully, got %v", err)
+	}
+	reset := passwordResetRepo.byUser[userID]
+	if reset == nil || len(reset.Token) != 4 {
+		t.Fatalf("expected 4-digit password reset token persisted, got %+v", reset)
+	}
+	if err := authSvc.VerifyPasswordResetOTP(context.Background(), &requests.VerifyPasswordResetOTPRequest{
+		Email: "anietiejesse+1@gmail.com",
+		Code:  reset.Token,
+	}); err != nil {
+		t.Fatalf("expected VerifyPasswordResetOTP to pass: %v", err)
+	}
+	if err := authSvc.ResetPassword(context.Background(), &requests.ResetPasswordRequest{
+		Email:       "anietiejesse+1@gmail.com",
+		Code:        reset.Token,
+		NewPassword: "NewPassword123!",
+	}); err != nil {
+		t.Fatalf("expected ResetPassword to pass: %v", err)
+	}
+
+	// Non-existent email also returns nil without leaking or failing.
+	if err := authSvc.ForgotPassword(context.Background(), &requests.ForgotPasswordRequest{
+		Email: "nobody@example.com",
+	}); err != nil {
+		t.Fatalf("expected ForgotPassword for missing email to succeed, got %v", err)
+	}
+
+	// 2. ResendVerification stores fresh OTP and succeeds even without SMTP/template files.
+	if err := authSvc.ResendVerification(context.Background(), &requests.ResendVerificationRequest{
+		Email: "AnietieJesse+1@gmail.com",
+	}); err != nil {
+		t.Fatalf("expected ResendVerification to succeed gracefully, got %v", err)
+	}
+	if len(emailVerifRepo.items) != 1 || len(emailVerifRepo.items[0].Code) != 4 {
+		t.Fatalf("expected 4-digit email verification code persisted, got %+v", emailVerifRepo.items)
+	}
+
+	// Verified account returns clean conflict message instead of 500.
+	now := time.Now()
+	userRepo.users["anietiejesse+1@gmail.com"].EmailVerifiedAt = &now
+	if err := authSvc.ResendVerification(context.Background(), &requests.ResendVerificationRequest{
+		Email: "anietiejesse+1@gmail.com",
+	}); err == nil || err.Error() != "email already verified" {
+		t.Fatalf("expected 'email already verified', got %v", err)
 	}
 }

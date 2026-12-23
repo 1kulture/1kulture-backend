@@ -14687,7 +14687,7 @@ const docTemplate = `{
     },
     "securityDefinitions": {
         "BearerAuth": {
-            "description": "Type \"Bearer\" followed by a space and JWT token.",
+            "description": "Paste your JWT access_token directly (or \"Bearer \u003ctoken\u003e\").",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"

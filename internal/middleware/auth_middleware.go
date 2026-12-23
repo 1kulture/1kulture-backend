@@ -10,24 +10,38 @@ import (
 	"github.com/1kulture/1kulture-backend/internal/utils/response"
 )
 
+// extractBearerToken parses `Bearer <jwt>` (case-insensitive) or a bare compact JWT
+// sent by Swagger UI's apiKey Authorization input.
+func extractBearerToken(authHeader string) (string, bool) {
+	trimmed := strings.TrimSpace(authHeader)
+	if trimmed == "" {
+		return "", false
+	}
+	parts := strings.Fields(trimmed)
+	if len(parts) == 2 && strings.EqualFold(parts[0], "bearer") && parts[1] != "" {
+		return parts[1], true
+	}
+	if len(parts) == 1 && strings.Count(parts[0], ".") == 2 {
+		return parts[0], true
+	}
+	return "", false
+}
+
 func AuthMiddleware(jwtManager *jwt.JWTManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
-		if authHeader == "" {
+		if strings.TrimSpace(authHeader) == "" {
 			response.Unauthorized(c, "Authorization header is required", nil)
 			c.Abort()
 			return
 		}
 
-		// Check if the header has the Bearer prefix
-		parts := strings.Split(authHeader, " ")
-		if len(parts) != 2 || parts[0] != "Bearer" {
+		tokenString, ok := extractBearerToken(authHeader)
+		if !ok {
 			response.Unauthorized(c, "Invalid authorization header format", nil)
 			c.Abort()
 			return
 		}
-
-		tokenString := parts[1]
 		claims, err := jwtManager.ValidateAccessToken(tokenString)
 		if err != nil {
 			logger.WithRequest(c).Error("Token validation failed: ", err)
@@ -80,18 +94,11 @@ func RoleMiddleware(allowedRoles ...string) gin.HandlerFunc {
 func OptionalAuthMiddleware(jwtManager *jwt.JWTManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
-		if authHeader == "" {
+		tokenString, ok := extractBearerToken(authHeader)
+		if !ok {
 			c.Next()
 			return
 		}
-
-		parts := strings.Split(authHeader, " ")
-		if len(parts) != 2 || parts[0] != "Bearer" {
-			c.Next()
-			return
-		}
-
-		tokenString := parts[1]
 		claims, err := jwtManager.ValidateAccessToken(tokenString)
 		if err != nil {
 			c.Next()

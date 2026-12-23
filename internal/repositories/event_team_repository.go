@@ -50,7 +50,7 @@ func (r *eventCoOrganizerRepository) FindByEvent(ctx context.Context, eventID uu
 }
 
 func (r *eventCoOrganizerRepository) Delete(ctx context.Context, eventID, userID uuid.UUID) error {
-	if err := r.db.WithContext(ctx).Where("event_id = ? AND user_id = ?", eventID, userID).Delete(&models.EventCoOrganizer{}).Error; err != nil {
+	if err := r.db.WithContext(ctx).Unscoped().Where("event_id = ? AND user_id = ?", eventID, userID).Delete(&models.EventCoOrganizer{}).Error; err != nil {
 		return fmt.Errorf("failed to delete co-organizer: %w", err)
 	}
 	return nil
@@ -102,7 +102,7 @@ func (r *eventStaffRepository) FindByEvent(ctx context.Context, eventID uuid.UUI
 }
 
 func (r *eventStaffRepository) Delete(ctx context.Context, eventID, userID uuid.UUID) error {
-	if err := r.db.WithContext(ctx).Where("event_id = ? AND user_id = ?", eventID, userID).Delete(&models.EventStaff{}).Error; err != nil {
+	if err := r.db.WithContext(ctx).Unscoped().Where("event_id = ? AND user_id = ?", eventID, userID).Delete(&models.EventStaff{}).Error; err != nil {
 		return fmt.Errorf("failed to delete staff: %w", err)
 	}
 	return nil
@@ -135,7 +135,7 @@ func (r *eventFollowerRepository) Follow(ctx context.Context, follower *models.E
 }
 
 func (r *eventFollowerRepository) Unfollow(ctx context.Context, eventID, userID uuid.UUID) error {
-	if err := r.db.WithContext(ctx).Where("event_id = ? AND user_id = ?", eventID, userID).Delete(&models.EventFollower{}).Error; err != nil {
+	if err := r.db.WithContext(ctx).Unscoped().Where("event_id = ? AND user_id = ?", eventID, userID).Delete(&models.EventFollower{}).Error; err != nil {
 		return fmt.Errorf("failed to unfollow event: %w", err)
 	}
 	return nil
@@ -221,7 +221,7 @@ func (r *organizerFollowerRepository) Follow(ctx context.Context, follower *mode
 }
 
 func (r *organizerFollowerRepository) Unfollow(ctx context.Context, organizerID, userID uuid.UUID) error {
-	if err := r.db.WithContext(ctx).Where("organizer_id = ? AND user_id = ?", organizerID, userID).Delete(&models.EventOrganizerFollower{}).Error; err != nil {
+	if err := r.db.WithContext(ctx).Unscoped().Where("organizer_id = ? AND user_id = ?", organizerID, userID).Delete(&models.EventOrganizerFollower{}).Error; err != nil {
 		return fmt.Errorf("failed to unfollow organizer: %w", err)
 	}
 	return nil
