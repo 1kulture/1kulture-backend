@@ -531,6 +531,7 @@ func seedSampleEvents(db *gorm.DB) error {
 			EventType:      models.EventTypeInPerson,
 			VenueName:      "Eko Convention Centre",
 			VenueCity:      "Lagos",
+			VenueState:     "Lagos",
 			VenueCountry:   "Nigeria",
 			Timezone:       "Africa/Lagos",
 			StartAt:        now.AddDate(0, 1, 10),
@@ -551,6 +552,7 @@ func seedSampleEvents(db *gorm.DB) error {
 			EventType:    models.EventTypeHybrid,
 			VenueName:    "Landmark Centre",
 			VenueCity:    "Lagos",
+			VenueState:   "Lagos",
 			VenueCountry: "Nigeria",
 			Timezone:     "Africa/Lagos",
 			StartAt:      now.AddDate(0, 2, 5),
@@ -571,6 +573,7 @@ func seedSampleEvents(db *gorm.DB) error {
 			EventType:    models.EventTypeInPerson,
 			VenueName:    "Transcorp Hilton",
 			VenueCity:    "Abuja",
+			VenueState:   "FCT",
 			VenueCountry: "Nigeria",
 			Timezone:     "Africa/Lagos",
 			StartAt:      now.AddDate(0, 1, 20),
@@ -589,6 +592,7 @@ func seedSampleEvents(db *gorm.DB) error {
 			EventType:      models.EventTypeInPerson,
 			VenueName:      "Elegushi Beach",
 			VenueCity:      "Lagos",
+			VenueState:     "Lagos",
 			VenueCountry:   "Nigeria",
 			Timezone:       "Africa/Lagos",
 			StartAt:        now.AddDate(0, 2, 15),
@@ -608,6 +612,7 @@ func seedSampleEvents(db *gorm.DB) error {
 			EventType:      models.EventTypeInPerson,
 			VenueName:      "Ikoyi Park",
 			VenueCity:      "Lagos",
+			VenueState:     "Lagos",
 			VenueCountry:   "Nigeria",
 			Timezone:       "Africa/Lagos",
 			StartAt:        now.AddDate(0, 0, 14),
@@ -627,6 +632,7 @@ func seedSampleEvents(db *gorm.DB) error {
 			EventType:    models.EventTypeInPerson,
 			VenueName:    "The Rock Cathedral",
 			VenueCity:    "Lagos",
+			VenueState:   "Lagos",
 			VenueCountry: "Nigeria",
 			Timezone:     "Africa/Lagos",
 			StartAt:      now.AddDate(0, 1, 5),
@@ -645,6 +651,7 @@ func seedSampleEvents(db *gorm.DB) error {
 			EventType:    models.EventTypeInPerson,
 			VenueName:    "Federal Palace Hotel",
 			VenueCity:    "Lagos",
+			VenueState:   "Lagos",
 			VenueCountry: "Nigeria",
 			Timezone:     "Africa/Lagos",
 			StartAt:      now.AddDate(0, 3, 1),
@@ -663,6 +670,7 @@ func seedSampleEvents(db *gorm.DB) error {
 			EventType:      models.EventTypeInPerson,
 			VenueName:      "Muritala Muhammed Square",
 			VenueCity:      "Lagos",
+			VenueState:     "Lagos",
 			VenueCountry:   "Nigeria",
 			Timezone:       "Africa/Lagos",
 			StartAt:        now.AddDate(0, 0, 25),
@@ -682,6 +690,7 @@ func seedSampleEvents(db *gorm.DB) error {
 			EventType:    models.EventTypeInPerson,
 			VenueName:    "Lagos Island",
 			VenueCity:    "Lagos",
+			VenueState:   "Lagos",
 			VenueCountry: "Nigeria",
 			Timezone:     "Africa/Lagos",
 			StartAt:      now.AddDate(0, 4, 1),
@@ -700,6 +709,7 @@ func seedSampleEvents(db *gorm.DB) error {
 			EventType:      models.EventTypeInPerson,
 			VenueName:      "The Wheatbaker Hotel",
 			VenueCity:      "Lagos",
+			VenueState:     "Lagos",
 			VenueCountry:   "Nigeria",
 			Timezone:       "Africa/Lagos",
 			StartAt:        now.AddDate(0, 1, 15),
@@ -714,7 +724,65 @@ func seedSampleEvents(db *gorm.DB) error {
 	if err := db.Create(&events).Error; err != nil {
 		return fmt.Errorf("failed to seed sample events: %w", err)
 	}
-	appLogger.Infof("Seeded %d sample events", len(events))
+
+	// Seed default ticket tiers so price_type=free / price_type=paid filters and checkout work out of the box.
+	freeSlugs := map[string]bool{
+		"family-picnic-ikoyi":  true,
+		"gospel-praise-night":  true,
+		"street-food-festival": true,
+		"lagos-marathon-2027":  true,
+	}
+	tiers := make([]models.TicketType, 0, len(events)+2)
+	for i := range events {
+		if freeSlugs[events[i].Slug] {
+			tiers = append(tiers, models.TicketType{
+				EventID:       events[i].ID,
+				Name:          "General Admission (Free)",
+				Description:   "Complimentary entry pass.",
+				PriceMinor:    0,
+				Currency:      events[i].Currency,
+				QuantityTotal: 500,
+				PerUserLimit:  5,
+				IsActive:      true,
+				AccessLevel:   "general",
+				SortOrder:     1,
+			})
+			continue
+		}
+		tiers = append(tiers, models.TicketType{
+			EventID:       events[i].ID,
+			Name:          "Regular",
+			Description:   "Standard event admission.",
+			PriceMinor:    1000000, // ₦10,000 in kobo
+			Currency:      events[i].Currency,
+			QuantityTotal: 300,
+			PerUserLimit:  10,
+			IsActive:      true,
+			AccessLevel:   "general",
+			SortOrder:     1,
+		})
+		if events[i].IsFeatured {
+			tiers = append(tiers, models.TicketType{
+				EventID:       events[i].ID,
+				Name:          "VIP",
+				Description:   "Priority access and VIP seating.",
+				PriceMinor:    5000000, // ₦50,000 in kobo
+				Currency:      events[i].Currency,
+				QuantityTotal: 50,
+				PerUserLimit:  5,
+				IsActive:      true,
+				AccessLevel:   "vip",
+				SortOrder:     2,
+			})
+		}
+	}
+	if len(tiers) > 0 {
+		if err := db.Create(&tiers).Error; err != nil {
+			return fmt.Errorf("failed to seed sample ticket tiers: %w", err)
+		}
+	}
+
+	appLogger.Infof("Seeded %d sample events and %d ticket tiers", len(events), len(tiers))
 	return nil
 }
 

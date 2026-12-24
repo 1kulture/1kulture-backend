@@ -207,11 +207,21 @@ func (c *EventController) List(ctx *gin.Context) {
 	}
 
 	viewerID := viewerIDFromCtx(ctx)
+	if rolesVal, exists := ctx.Get("roles"); exists {
+		if roleList, ok := rolesVal.([]string); ok {
+			for _, role := range roleList {
+				if role == "admin" {
+					filter.AllowAdminAllStatuses = true
+					break
+				}
+			}
+		}
+	}
 	personalized := ctx.DefaultQuery("personalized", "false") == "true"
-	if personalized && viewerID != nil {
+	if personalized && viewerID != nil && filter.Category == "" {
 		slugs, err := c.interestService.GetInterestSlugs(ctx.Request.Context(), *viewerID)
-		if err == nil && len(slugs) > 0 && filter.Category == "" {
-			filter.Category = slugs[0]
+		if err == nil && len(slugs) > 0 {
+			filter.Categories = slugs
 		}
 	}
 
@@ -310,7 +320,7 @@ func (c *EventController) GetByID(ctx *gin.Context) {
 	}
 	res, err := c.eventService.GetByID(ctx.Request.Context(), id, viewerIDFromCtx(ctx))
 	if err != nil {
-		response.NotFound(ctx, "Event not found")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Event retrieved successfully", res)
@@ -331,7 +341,7 @@ func (c *EventController) GetBySlug(ctx *gin.Context) {
 	slug := ctx.Param("slug")
 	res, err := c.eventService.GetBySlug(ctx.Request.Context(), slug, viewerIDFromCtx(ctx))
 	if err != nil {
-		response.NotFound(ctx, "Event not found")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Event retrieved successfully", res)

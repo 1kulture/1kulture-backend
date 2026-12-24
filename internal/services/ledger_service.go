@@ -47,6 +47,9 @@ func (s *ledgerService) RecordOrderPaid(ctx context.Context, order *models.Order
 	}
 
 	ref := "order:" + order.Reference
+	if existing, err := s.ledgerRepo.ListByReference(ctx, ref); err == nil && len(existing) > 0 {
+		return nil // idempotent
+	}
 	entries := []models.LedgerEntry{
 		{
 			Reference:         ref,
@@ -100,6 +103,9 @@ func (s *ledgerService) ReleaseEscrow(ctx context.Context, order *models.Order) 
 	}
 
 	ref := "escrow_release:" + order.Reference
+	if existing, err := s.ledgerRepo.ListByReference(ctx, ref); err == nil && len(existing) > 0 {
+		return nil // idempotent
+	}
 	entries := []models.LedgerEntry{
 		{
 			Reference:         ref,
@@ -148,6 +154,9 @@ func (s *ledgerService) RecordRefund(ctx context.Context, order *models.Order, r
 	}
 
 	ref := "refund:" + refund.ID.String()
+	if existing, err := s.ledgerRepo.ListByReference(ctx, ref); err == nil && len(existing) > 0 {
+		return nil // idempotent
+	}
 	entries := []models.LedgerEntry{}
 
 	if order.EscrowStatus == models.EscrowStatusReleased {

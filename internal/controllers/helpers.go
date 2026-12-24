@@ -136,10 +136,13 @@ func handleDomainError(ctx *gin.Context, err error) {
 	case strings.Contains(lower, "sqlstate 23503") || strings.Contains(lower, "violates foreign key constraint"):
 		logger.WithRequest(ctx).Warnf("Foreign key constraint violation: %v", err)
 		response.BadRequest(ctx, "Referenced resource does not exist", nil)
+	case strings.Contains(lower, "provider unavailable") || strings.Contains(lower, "payment provider not configured"):
+		logger.WithRequest(ctx).Errorf("Upstream provider unavailable: %v", err)
+		response.ServiceUnavailable(ctx, "Payment service is temporarily unavailable. Please try again.")
 	case isInternalInfraError(lower):
 		logger.WithRequest(ctx).Errorf("Internal service error: %v", err)
 		response.InternalServerError(ctx, "An unexpected error occurred while processing your request")
-	case strings.HasSuffix(lower, "not found") || strings.Contains(lower, "not found for") || strings.HasPrefix(lower, "no ") && strings.Contains(lower, " found"):
+	case strings.Contains(lower, "not found") || strings.Contains(lower, "no override") || (strings.HasPrefix(lower, "no ") && strings.Contains(lower, " found")):
 		response.NotFound(ctx, msg)
 	case strings.Contains(lower, "already ") || strings.Contains(lower, "duplicate"):
 		response.Conflict(ctx, msg, nil)

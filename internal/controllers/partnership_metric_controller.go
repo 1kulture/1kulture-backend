@@ -2,12 +2,10 @@ package controllers
 
 import (
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 
 	"github.com/1kulture/1kulture-backend/internal/requests"
 	serviceInterfaces "github.com/1kulture/1kulture-backend/internal/services/interfaces"
 	"github.com/1kulture/1kulture-backend/internal/utils/response"
-	"github.com/1kulture/1kulture-backend/internal/utils/validator"
 
 	_ "github.com/1kulture/1kulture-backend/internal/responses"
 )
@@ -37,24 +35,21 @@ func NewPartnershipMetricController(s serviceInterfaces.PartnershipMetricService
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /partnerships/{id}/metrics [post]
 func (c *PartnershipMetricController) Add(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid partnership id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "partnership")
+	if !ok {
 		return
 	}
 	var req requests.PartnershipMetricRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	actorID, _ := actorIDFromCtx(ctx)
 	res, err := c.service.Add(ctx.Request.Context(), actorID, id, &req)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Created(ctx, "Metric added", res)
@@ -74,15 +69,17 @@ func (c *PartnershipMetricController) Add(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /partnerships/{id}/metrics [get]
 func (c *PartnershipMetricController) List(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid partnership id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "partnership")
+	if !ok {
 		return
 	}
-	viewerID, _ := actorIDFromCtx(ctx)
+	viewerID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	res, err := c.service.List(ctx.Request.Context(), viewerID, id)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Metrics retrieved", res)
@@ -102,14 +99,16 @@ func (c *PartnershipMetricController) List(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /partnership-metrics/{id} [delete]
 func (c *PartnershipMetricController) Delete(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid metric id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "metric")
+	if !ok {
 		return
 	}
-	actorID, _ := actorIDFromCtx(ctx)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	if err := c.service.Delete(ctx.Request.Context(), actorID, id); err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Metric deleted", nil)

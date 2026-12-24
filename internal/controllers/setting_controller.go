@@ -71,7 +71,7 @@ func (c *SettingController) List(ctx *gin.Context) {
 	list, err := c.settingService.List(ctx.Request.Context(), category)
 	if err != nil {
 		logger.WithRequest(ctx).Error("ListSettings failed: ", err)
-		response.InternalServerError(ctx, "Failed to list settings")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Settings retrieved successfully", list)
@@ -95,7 +95,7 @@ func (c *SettingController) Get(ctx *gin.Context) {
 	key := ctx.Param("key")
 	res, err := c.settingService.GetByKey(ctx.Request.Context(), key)
 	if err != nil {
-		response.NotFound(ctx, "Setting not found")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Setting retrieved successfully", res)
@@ -183,7 +183,7 @@ func (c *SettingController) BulkUpdate(ctx *gin.Context) {
 func (c *SettingController) Delete(ctx *gin.Context) {
 	key := ctx.Param("key")
 	if err := c.settingService.Delete(ctx.Request.Context(), key); err != nil {
-		response.InternalServerError(ctx, "Failed to delete setting")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Setting deleted successfully", nil)
@@ -201,7 +201,7 @@ func (c *SettingController) Delete(ctx *gin.Context) {
 func (c *SettingController) PublicSettings(ctx *gin.Context) {
 	res, err := c.settingService.ListPublic(ctx.Request.Context())
 	if err != nil {
-		response.InternalServerError(ctx, "Failed to load public settings")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Public settings retrieved successfully", res)

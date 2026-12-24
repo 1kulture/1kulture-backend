@@ -294,7 +294,7 @@ func (c *AuthController) VerifyPasswordResetOTP(ctx *gin.Context) {
 
 	if err := c.authService.VerifyPasswordResetOTP(ctx.Request.Context(), &req); err != nil {
 		logger.WithRequest(ctx).Warning("VerifyPasswordResetOTP failed: ", err)
-		response.BadRequest(ctx, "Invalid or expired reset code", nil)
+		handleDomainError(ctx, err)
 		return
 	}
 

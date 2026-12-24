@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -103,6 +104,14 @@ func (s *eventService) Create(ctx context.Context, actorID uuid.UUID, req *reque
 		return nil, err
 	}
 
+	status := models.EventStatusDraft
+	var publishedAt *time.Time
+	if strings.EqualFold(strings.TrimSpace(req.Status), string(models.EventStatusPublished)) {
+		now := time.Now().UTC()
+		status = models.EventStatusPublished
+		publishedAt = &now
+	}
+
 	event := &models.Event{
 		OrganizerID:      actorID,
 		Slug:             slug,
@@ -112,7 +121,7 @@ func (s *eventService) Create(ctx context.Context, actorID uuid.UUID, req *reque
 		BannerURL:        req.BannerURL,
 		ThumbnailURL:     req.ThumbnailURL,
 		Gallery:          toJSON(req.Gallery),
-		Category:         req.Category,
+		Category:         strings.TrimSpace(req.Category),
 		Tags:             toJSON(req.Tags),
 		EventType:        models.EventType(req.EventType),
 		VenueName:        req.VenueName,
@@ -131,7 +140,8 @@ func (s *eventService) Create(ctx context.Context, actorID uuid.UUID, req *reque
 		DoorsOpenAt:      req.DoorsOpenAt,
 		Capacity:         req.Capacity,
 		AgeRestriction:   models.AgeRestriction(defaultStr(req.AgeRestriction, string(models.AgeAllAges))),
-		Status:           models.EventStatusDraft,
+		Status:           status,
+		PublishedAt:      publishedAt,
 		Visibility:       models.EventVisibility(defaultStr(req.Visibility, string(models.EventVisibilityPublic))),
 		RefundPolicy:     req.RefundPolicy,
 		RefundPolicyDays: defaultInt(req.RefundPolicyDays, s.settingService.GetInt(ctx, models.SettingRefundPolicyDefaultDays, 7)),
@@ -178,6 +188,9 @@ func (s *eventService) GetBySlug(ctx context.Context, slug string, viewerID *uui
 	if err != nil {
 		return nil, err
 	}
+	if full == nil {
+		full = event
+	}
 	if !s.canView(ctx, full, viewerID) {
 		return nil, fmt.Errorf("event not found")
 	}
@@ -215,7 +228,7 @@ func (s *eventService) Update(ctx context.Context, actorID, eventID uuid.UUID, r
 		event.Gallery = toJSON(req.Gallery)
 	}
 	if req.Category != nil {
-		event.Category = *req.Category
+		event.Category = strings.TrimSpace(*req.Category)
 	}
 	if req.Tags != nil {
 		event.Tags = toJSON(req.Tags)
@@ -300,6 +313,9 @@ func (s *eventService) Update(ctx context.Context, actorID, eventID uuid.UUID, r
 	}
 	s.audit(ctx, &actorID, "EVENT_UPDATED", event.ID.String())
 	full, _ := s.eventRepo.FindWithRelations(ctx, event.ID)
+	if full == nil {
+		full = event
+	}
 	return s.buildResponse(ctx, full, &actorID), nil
 }
 
@@ -323,13 +339,34 @@ func (s *eventService) Delete(ctx context.Context, actorID, eventID uuid.UUID) e
 
 func (s *eventService) List(ctx context.Context, filter interfaces.EventListFilter, viewerID *uuid.UUID) ([]responses.EventSummaryResponse, int64, error) {
 	isOwnListing := filter.OrganizerID != nil && viewerID != nil && *filter.OrganizerID == *viewerID
-	if !isOwnListing {
+	switch {
+	case isOwnListing || filter.AllowAdminAllStatuses:
+		if filter.Status == "" {
+			filter.IncludeAllStatuses = true
+		}
+	case viewerID != nil && filter.OrganizerID == nil:
+		if filter.Status == "" {
+			// Authenticated callers see public published events PLUS their own events (drafts/unlisted/private).
+			filter.PublicOnly = true
+			filter.IncludeOwnerID = viewerID
+			filter.IncludeAllStatuses = true
+		} else if filter.Status == string(models.EventStatusDraft) || filter.Status == string(models.EventStatusArchived) {
+			// Scope draft/archived queries strictly to the caller's own events.
+			filter.OrganizerID = viewerID
+		} else {
+			filter.PublicOnly = true
+		}
+	default:
+		if filter.Status == string(models.EventStatusDraft) || filter.Status == string(models.EventStatusArchived) {
+			if viewerID == nil {
+				return nil, 0, fmt.Errorf("unauthorized: authentication is required to view %s events", filter.Status)
+			}
+			return nil, 0, fmt.Errorf("forbidden: you can only view your own %s events", filter.Status)
+		}
 		filter.PublicOnly = true
-		if filter.Status == "" || filter.Status == string(models.EventStatusDraft) || filter.Status == string(models.EventStatusArchived) {
+		if filter.Status == "" {
 			filter.Status = string(models.EventStatusPublished)
 		}
-	} else if filter.Status == "" {
-		filter.IncludeAllStatuses = true
 	}
 
 	events, total, err := s.eventRepo.List(ctx, filter)
@@ -373,49 +410,67 @@ func (s *eventService) ListSavedEvents(ctx context.Context, userID uuid.UUID, pa
 }
 
 func (s *eventService) enrichEventSummaries(ctx context.Context, events []models.Event, viewerID *uuid.UUID) []responses.EventSummaryResponse {
-	out := make([]responses.EventSummaryResponse, 0, len(events))
-	for i := range events {
-		summary := *toEventSummary(&events[i])
-		if s.ttRepo != nil {
-			if tts, err := s.ttRepo.FindByEvent(ctx, events[i].ID, false); err == nil {
-				var minPrice, maxPrice int64
-				hasTier := false
-				for _, tt := range tts {
-					if !tt.IsActive {
-						continue
-					}
-					summary.TicketsRemaining += tt.Remaining()
-					if tt.PriceMinor == 0 {
-						summary.HasFreeTickets = true
-					}
-					if !hasTier {
-						minPrice = tt.PriceMinor
-						maxPrice = tt.PriceMinor
-						hasTier = true
-					} else {
-						if tt.PriceMinor < minPrice {
-							minPrice = tt.PriceMinor
-						}
-						if tt.PriceMinor > maxPrice {
-							maxPrice = tt.PriceMinor
-						}
-					}
-				}
-				if hasTier {
-					minCopy := minPrice
-					maxCopy := maxPrice
-					summary.MinPriceMinor = &minCopy
-					summary.MaxPriceMinor = &maxCopy
-				}
-			}
-		}
-		if viewerID != nil && s.followerRepo != nil {
-			if following, err := s.followerRepo.IsFollowing(ctx, events[i].ID, *viewerID); err == nil {
-				summary.IsFollowing = following
-			}
-		}
-		out = append(out, summary)
+	out := make([]responses.EventSummaryResponse, len(events))
+	if len(events) == 0 {
+		return out
 	}
+
+	const maxWorkers = 8
+	sem := make(chan struct{}, maxWorkers)
+	var wg sync.WaitGroup
+
+	for i := range events {
+		out[i] = *toEventSummary(&events[i])
+		if s.ttRepo == nil && (viewerID == nil || s.followerRepo == nil) {
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(idx int, eventID uuid.UUID) {
+			defer wg.Done()
+			defer func() { <-sem }()
+
+			if s.ttRepo != nil {
+				if tts, err := s.ttRepo.FindByEvent(ctx, eventID, false); err == nil {
+					var minPrice, maxPrice int64
+					hasTier := false
+					for _, tt := range tts {
+						if !tt.IsActive {
+							continue
+						}
+						out[idx].TicketsRemaining += tt.Remaining()
+						if tt.PriceMinor == 0 {
+							out[idx].HasFreeTickets = true
+						}
+						if !hasTier {
+							minPrice = tt.PriceMinor
+							maxPrice = tt.PriceMinor
+							hasTier = true
+						} else {
+							if tt.PriceMinor < minPrice {
+								minPrice = tt.PriceMinor
+							}
+							if tt.PriceMinor > maxPrice {
+								maxPrice = tt.PriceMinor
+							}
+						}
+					}
+					if hasTier {
+						minCopy := minPrice
+						maxCopy := maxPrice
+						out[idx].MinPriceMinor = &minCopy
+						out[idx].MaxPriceMinor = &maxCopy
+					}
+				}
+			}
+			if viewerID != nil && s.followerRepo != nil {
+				if following, err := s.followerRepo.IsFollowing(ctx, eventID, *viewerID); err == nil {
+					out[idx].IsFollowing = following
+				}
+			}
+		}(i, events[i].ID)
+	}
+	wg.Wait()
 	return out
 }
 
@@ -443,6 +498,9 @@ func (s *eventService) Publish(ctx context.Context, actorID, eventID uuid.UUID) 
 	}
 	s.audit(ctx, &actorID, "EVENT_PUBLISHED", eventID.String())
 	full, _ := s.eventRepo.FindWithRelations(ctx, eventID)
+	if full == nil {
+		full = event
+	}
 	return s.buildResponse(ctx, full, &actorID), nil
 }
 
@@ -463,6 +521,9 @@ func (s *eventService) Unpublish(ctx context.Context, actorID, eventID uuid.UUID
 	}
 	s.audit(ctx, &actorID, "EVENT_UNPUBLISHED", eventID.String())
 	full, _ := s.eventRepo.FindWithRelations(ctx, eventID)
+	if full == nil {
+		full = event
+	}
 	return s.buildResponse(ctx, full, &actorID), nil
 }
 
@@ -486,6 +547,9 @@ func (s *eventService) Cancel(ctx context.Context, actorID, eventID uuid.UUID, r
 	}
 	s.audit(ctx, &actorID, "EVENT_CANCELLED", eventID.String())
 	full, _ := s.eventRepo.FindWithRelations(ctx, eventID)
+	if full == nil {
+		full = event
+	}
 	return s.buildResponse(ctx, full, &actorID), nil
 }
 
@@ -512,6 +576,9 @@ func (s *eventService) Postpone(ctx context.Context, actorID, eventID uuid.UUID,
 	}
 	s.audit(ctx, &actorID, "EVENT_POSTPONED", eventID.String())
 	full, _ := s.eventRepo.FindWithRelations(ctx, eventID)
+	if full == nil {
+		full = event
+	}
 	return s.buildResponse(ctx, full, &actorID), nil
 }
 
@@ -610,6 +677,13 @@ func (s *eventService) DeleteOccurrence(ctx context.Context, actorID, eventID, o
 	}
 	if !s.canManage(ctx, event, actorID) {
 		return fmt.Errorf("forbidden")
+	}
+	occ, err := s.occRepo.FindByID(ctx, occID)
+	if err != nil {
+		return err
+	}
+	if occ == nil || occ.EventID != eventID {
+		return fmt.Errorf("occurrence not found")
 	}
 	return s.occRepo.Delete(ctx, occID)
 }
@@ -768,7 +842,7 @@ func (s *eventService) FollowEvent(ctx context.Context, userID, eventID uuid.UUI
 	if err != nil {
 		return err
 	}
-	if event == nil {
+	if event == nil || !s.canView(ctx, event, &userID) {
 		return fmt.Errorf("event not found")
 	}
 	already, err := s.followerRepo.IsFollowing(ctx, eventID, userID)

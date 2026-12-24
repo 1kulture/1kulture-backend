@@ -12,7 +12,7 @@ type EventCreateRequest struct {
 	ThumbnailURL string   `json:"thumbnail_url" validate:"omitempty,url,max=500"`
 	Gallery      []string `json:"gallery" validate:"omitempty,max=10,dive,url"`
 
-	Category string   `json:"category" validate:"required,min=2,max=100" example:"technology"`
+	Category string   `json:"category" validate:"required,min=2,max=100" example:"tech-events"`
 	Tags     []string `json:"tags" validate:"omitempty,max=20,dive,min=1,max=50"`
 
 	EventType string `json:"event_type" validate:"required,oneof=in_person virtual hybrid" example:"in_person"`
@@ -40,6 +40,7 @@ type EventCreateRequest struct {
 	AgeRestriction string `json:"age_restriction" validate:"omitempty,oneof=all_ages 13_plus 16_plus 18_plus 21_plus"`
 
 	Visibility string `json:"visibility" validate:"omitempty,oneof=public unlisted private"`
+	Status     string `json:"status,omitempty" validate:"omitempty,oneof=draft published" example:"published"`
 
 	RefundPolicy     string `json:"refund_policy" validate:"omitempty"`
 	RefundPolicyDays int    `json:"refund_policy_days" validate:"omitempty,min=0,max=365"`

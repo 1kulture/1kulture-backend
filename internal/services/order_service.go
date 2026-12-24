@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,6 +38,14 @@ type orderService struct {
 	provider       payments.PaymentProvider
 	auditLogRepo   repoInterfaces.AuditLogRepository
 	cfg            *config.Config
+	orderLocks     sync.Map
+}
+
+func (s *orderService) lockOrder(orderID uuid.UUID) func() {
+	muVal, _ := s.orderLocks.LoadOrStore(orderID, &sync.Mutex{})
+	mu := muVal.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
 
 func NewOrderService(
@@ -389,6 +398,9 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req *r
 // ---------- InitializePayment ----------
 
 func (s *orderService) InitializePayment(ctx context.Context, userID, orderID uuid.UUID, req *requests.InitializePaymentRequest) (*responses.InitializePaymentResponse, error) {
+	unlock := s.lockOrder(orderID)
+	defer unlock()
+
 	order, err := s.orderRepo.FindWithItems(ctx, orderID)
 	if err != nil {
 		return nil, err
@@ -426,6 +438,18 @@ func (s *orderService) InitializePayment(ctx context.Context, userID, orderID uu
 		}, nil
 	}
 
+	// Guard against double-charging if a prior attempt already succeeded on Paystack.
+	if order.PaymentReference != "" {
+		if prevVerify, err := s.provider.Verify(ctx, order.PaymentReference); err == nil && prevVerify != nil &&
+			prevVerify.Status == "success" && prevVerify.AmountMinor >= order.TotalMinor &&
+			(prevVerify.Currency == "" || strings.EqualFold(prevVerify.Currency, order.Currency)) {
+			if err := s.fulfillPaidOrder(ctx, order, order.PaymentReference, prevVerify); err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("order is already paid and confirmed")
+		}
+	}
+
 	buyerEmail := extractBillingStr(order.BillingInfo, "email")
 	if buyerEmail == "" && s.userRepo != nil {
 		if buyer, err := s.userRepo.FindByID(ctx, userID); err == nil && buyer != nil {
@@ -436,7 +460,9 @@ func (s *orderService) InitializePayment(ctx context.Context, userID, orderID uu
 		return nil, fmt.Errorf("buyer email is required to initialize payment")
 	}
 
-	reference := order.Reference
+	// Always generate a unique payment reference per attempt so retries never hit
+	// Paystack duplicate reference errors or payment_transactions.reference unique constraints.
+	reference := idgen.PaymentReference()
 	var callback string
 	if req != nil {
 		callback = req.CallbackURL
@@ -501,6 +527,9 @@ func (s *orderService) InitializePayment(ctx context.Context, userID, orderID uu
 
 // VerifyPayment verifies payment with the payment provider and completes fulfillment idempotently.
 func (s *orderService) VerifyPayment(ctx context.Context, viewerID, orderID uuid.UUID) (*responses.OrderResponse, error) {
+	unlock := s.lockOrder(orderID)
+	defer unlock()
+
 	order, err := s.orderRepo.FindWithItems(ctx, orderID)
 	if err != nil {
 		return nil, err
@@ -542,6 +571,10 @@ func (s *orderService) VerifyPayment(ctx context.Context, viewerID, orderID uuid
 		s.markTransaction(ctx, order.ID, verify, models.PaymentTxnFailed, "amount mismatch")
 		return nil, fmt.Errorf("paid amount (%d) is less than order total (%d)", verify.AmountMinor, order.TotalMinor)
 	}
+	if verify.Currency != "" && !strings.EqualFold(verify.Currency, order.Currency) {
+		s.markTransaction(ctx, order.ID, verify, models.PaymentTxnFailed, "currency mismatch")
+		return nil, fmt.Errorf("paid currency (%s) does not match order currency (%s)", verify.Currency, order.Currency)
+	}
 
 	if err := s.fulfillPaidOrder(ctx, order, ref, verify); err != nil {
 		return nil, err
@@ -555,6 +588,9 @@ func (s *orderService) VerifyPayment(ctx context.Context, viewerID, orderID uuid
 
 // CancelOrder cancels an unpaid pending order and releases reserved inventory.
 func (s *orderService) CancelOrder(ctx context.Context, actorID, orderID uuid.UUID) (*responses.OrderResponse, error) {
+	unlock := s.lockOrder(orderID)
+	defer unlock()
+
 	order, err := s.orderRepo.FindWithItems(ctx, orderID)
 	if err != nil {
 		return nil, err
@@ -610,14 +646,42 @@ func (s *orderService) HandleWebhook(ctx context.Context, provider string, rawBo
 	if event.EventType != "charge.success" {
 		return nil
 	}
+	if strings.TrimSpace(event.Reference) == "" {
+		return fmt.Errorf("webhook event missing reference")
+	}
 
 	order, err := s.orderRepo.FindByReference(ctx, event.Reference)
 	if err != nil {
 		return err
 	}
+	if order == nil && s.txnRepo != nil {
+		txn, txnErr := s.txnRepo.FindByReference(ctx, event.Reference)
+		if txnErr != nil {
+			return txnErr
+		}
+		if txn != nil {
+			order, err = s.orderRepo.FindByID(ctx, txn.OrderID)
+			if err != nil {
+				return err
+			}
+		}
+	}
 	if order == nil {
 		return fmt.Errorf("order not found for reference %s", event.Reference)
 	}
+
+	unlock := s.lockOrder(order.ID)
+	defer unlock()
+
+	// Re-read inside the lock to stay idempotent under concurrent verify/webhook delivery.
+	freshOrder, err := s.orderRepo.FindByID(ctx, order.ID)
+	if err != nil {
+		return err
+	}
+	if freshOrder == nil {
+		return fmt.Errorf("order not found for reference %s", event.Reference)
+	}
+	order = freshOrder
 
 	// Idempotency: already paid → no-op
 	if order.Status == models.OrderStatusPaid {
@@ -636,6 +700,16 @@ func (s *orderService) HandleWebhook(ctx context.Context, provider string, rawBo
 	if verify.AmountMinor < order.TotalMinor {
 		s.markTransaction(ctx, order.ID, verify, models.PaymentTxnFailed, "amount mismatch")
 		return fmt.Errorf("paid amount (%d) is less than order total (%d)", verify.AmountMinor, order.TotalMinor)
+	}
+	if verify.Currency != "" && !strings.EqualFold(verify.Currency, order.Currency) {
+		s.markTransaction(ctx, order.ID, verify, models.PaymentTxnFailed, "currency mismatch")
+		return fmt.Errorf("paid currency (%s) does not match order currency (%s)", verify.Currency, order.Currency)
+	}
+	if order.Status == models.OrderStatusCancelled || order.Status == models.OrderStatusExpired {
+		msg := fmt.Sprintf("payment received after order %s (ref=%s)", order.Status, event.Reference)
+		logger.Error("Reconciliation required: ", msg)
+		s.markTransaction(ctx, order.ID, verify, models.PaymentTxnSuccess, msg)
+		return fmt.Errorf("%s; manual reconciliation required", msg)
 	}
 
 	return s.fulfillPaidOrder(ctx, order, event.Reference, verify)
@@ -739,7 +813,16 @@ func (s *orderService) markTransaction(ctx context.Context, orderID uuid.UUID, v
 	if err != nil || len(txns) == 0 {
 		return
 	}
-	txn := txns[0]
+	idx := 0
+	if verify != nil && verify.Reference != "" {
+		for i := range txns {
+			if txns[i].Reference == verify.Reference {
+				idx = i
+				break
+			}
+		}
+	}
+	txn := txns[idx]
 	txn.Status = status
 	txn.StatusMessage = msg
 	if verify != nil {
@@ -845,6 +928,11 @@ func (s *orderService) ExpirePendingOrders(ctx context.Context, limit int) (int,
 		for _, item := range items {
 			if err := s.ttRepo.ReleaseReservation(ctx, item.TicketTypeID, item.Quantity); err != nil {
 				logger.Error("Failed to release reservation: ", err)
+			}
+		}
+		if o.PromoCodeID != nil && s.promoRepo != nil {
+			if err := s.promoRepo.IncrementUsage(ctx, *o.PromoCodeID, -1); err != nil {
+				logger.Error("Failed to decrement promo usage on expiry: ", err)
 			}
 		}
 		o.Status = models.OrderStatusExpired

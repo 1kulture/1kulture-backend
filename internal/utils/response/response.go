@@ -32,11 +32,29 @@ type ErrorDetail struct {
 	Details interface{} `json:"details,omitempty"`
 }
 
-// Success sends a successful response
+type responseWithData struct {
+	Success   bool        `json:"success"`
+	Data      interface{} `json:"data"`
+	Message   string      `json:"message,omitempty"`
+	Meta      *Meta       `json:"meta,omitempty"`
+	Timestamp time.Time   `json:"timestamp"`
+	RequestID string      `json:"request_id,omitempty"`
+}
+
+// Success sends a successful response (always preserves data when non-nil, including empty slices [])
 func Success(c *gin.Context, statusCode int, message string, data interface{}) {
+	if data != nil {
+		c.JSON(statusCode, responseWithData{
+			Success:   true,
+			Data:      data,
+			Message:   message,
+			Timestamp: time.Now().UTC(),
+			RequestID: c.GetString("request_id"),
+		})
+		return
+	}
 	response := Response{
 		Success:   true,
-		Data:      data,
 		Message:   message,
 		Timestamp: time.Now().UTC(),
 		RequestID: c.GetString("request_id"),
@@ -104,6 +122,35 @@ func NotFound(c *gin.Context, message string) {
 	Error(c, http.StatusNotFound, "Resource not found", errorDetail)
 }
 
+// EndpointNotFound sends a 404 response for unknown routes.
+func EndpointNotFound(c *gin.Context, details interface{}) {
+	errorDetail := ErrorDetail{
+		Code:    "ENDPOINT_NOT_FOUND",
+		Message: "The requested API endpoint does not exist",
+		Details: details,
+	}
+	Error(c, http.StatusNotFound, "Endpoint not found", errorDetail)
+}
+
+// MethodNotAllowed sends a 405 response when a route exists but not for the requested HTTP method.
+func MethodNotAllowed(c *gin.Context, details interface{}) {
+	errorDetail := ErrorDetail{
+		Code:    "METHOD_NOT_ALLOWED",
+		Message: "HTTP method is not allowed for this endpoint",
+		Details: details,
+	}
+	Error(c, http.StatusMethodNotAllowed, "Method not allowed", errorDetail)
+}
+
+// ServiceUnavailable sends a 503 response for upstream/provider outages.
+func ServiceUnavailable(c *gin.Context, message string) {
+	errorDetail := ErrorDetail{
+		Code:    "SERVICE_UNAVAILABLE",
+		Message: message,
+	}
+	Error(c, http.StatusServiceUnavailable, "Service unavailable", errorDetail)
+}
+
 // Conflict sends a 409 Conflict response
 func Conflict(c *gin.Context, message string, details interface{}) {
 	errorDetail := ErrorDetail{
@@ -155,7 +202,25 @@ func WithMeta(c *gin.Context, statusCode int, message string, data interface{}, 
 	c.JSON(statusCode, response)
 }
 
-// Paginated sends a paginated response
+type paginatedResponse struct {
+	Success   bool          `json:"success"`
+	Data      interface{}   `json:"data"`
+	Message   string        `json:"message,omitempty"`
+	Meta      paginatedMeta `json:"meta"`
+	Timestamp time.Time     `json:"timestamp"`
+	RequestID string        `json:"request_id,omitempty"`
+}
+
+type paginatedMeta struct {
+	Page       int   `json:"page"`
+	PerPage    int   `json:"per_page"`
+	Total      int64 `json:"total"`
+	TotalPages int   `json:"total_pages"`
+	HasNext    bool  `json:"has_next"`
+	HasPrev    bool  `json:"has_prev"`
+}
+
+// Paginated sends a paginated response (always includes data array and total metadata).
 func Paginated(c *gin.Context, message string, data interface{}, page, perPage int, total int64) {
 	if page < 1 {
 		page = 1
@@ -167,13 +232,23 @@ func Paginated(c *gin.Context, message string, data interface{}, page, perPage i
 	if total > 0 {
 		totalPages = int((total + int64(perPage) - 1) / int64(perPage))
 	}
-	meta := &Meta{
-		Page:       page,
-		PerPage:    perPage,
-		Total:      total,
-		TotalPages: totalPages,
-		HasNext:    page < totalPages,
-		HasPrev:    page > 1 && totalPages > 0,
+	if data == nil {
+		data = []interface{}{}
 	}
-	WithMeta(c, http.StatusOK, message, data, meta)
+	res := paginatedResponse{
+		Success: true,
+		Data:    data,
+		Message: message,
+		Meta: paginatedMeta{
+			Page:       page,
+			PerPage:    perPage,
+			Total:      total,
+			TotalPages: totalPages,
+			HasNext:    page < totalPages,
+			HasPrev:    page > 1 && totalPages > 0,
+		},
+		Timestamp: time.Now().UTC(),
+		RequestID: c.GetString("request_id"),
+	}
+	c.JSON(http.StatusOK, res)
 }

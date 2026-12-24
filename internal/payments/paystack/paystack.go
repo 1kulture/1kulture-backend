@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/1kulture/1kulture-backend/internal/payments"
@@ -60,7 +62,20 @@ type paystackInitResponse struct {
 	} `json:"data"`
 }
 
+func formatPaystackError(action string, statusCode int, raw []byte) error {
+	var errResp struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &errResp); err == nil && strings.TrimSpace(errResp.Message) != "" {
+		return fmt.Errorf("paystack: %s failed (%d): %s", action, statusCode, strings.TrimSpace(errResp.Message))
+	}
+	return fmt.Errorf("paystack: %s failed (%d): %s", action, statusCode, string(raw))
+}
+
 func (c *Client) Initialize(ctx context.Context, req payments.InitializeRequest) (*payments.InitializeResult, error) {
+	if req.AmountMinor <= 0 {
+		return nil, fmt.Errorf("paystack: amount must be greater than zero")
+	}
 	body := paystackInitRequest{
 		Email:       req.Email,
 		Amount:      req.AmountMinor,
@@ -89,7 +104,7 @@ func (c *Client) Initialize(ctx context.Context, req payments.InitializeRequest)
 
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("paystack: init failed (%d): %s", resp.StatusCode, string(raw))
+		return nil, formatPaystackError("init", resp.StatusCode, raw)
 	}
 
 	var out paystackInitResponse
@@ -124,8 +139,8 @@ type paystackVerifyResponse struct {
 }
 
 func (c *Client) Verify(ctx context.Context, reference string) (*payments.VerifyResult, error) {
-	url := fmt.Sprintf("%s/transaction/verify/%s", baseURL, reference)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	endpoint := fmt.Sprintf("%s/transaction/verify/%s", baseURL, url.PathEscape(reference))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("paystack: build verify request: %w", err)
 	}
@@ -139,7 +154,7 @@ func (c *Client) Verify(ctx context.Context, reference string) (*payments.Verify
 
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("paystack: verify failed (%d): %s", resp.StatusCode, string(raw))
+		return nil, formatPaystackError("verify", resp.StatusCode, raw)
 	}
 
 	var out paystackVerifyResponse
@@ -183,6 +198,7 @@ type paystackRefundResponse struct {
 	Status  bool   `json:"status"`
 	Message string `json:"message"`
 	Data    struct {
+		ID        int64  `json:"id"`
 		Status    string `json:"status"`
 		Reference string `json:"reference"`
 		Amount    int64  `json:"amount"`
@@ -214,17 +230,25 @@ func (c *Client) Refund(ctx context.Context, req payments.RefundRequest) (*payme
 
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("paystack: refund failed (%d): %s", resp.StatusCode, string(raw))
+		return nil, formatPaystackError("refund", resp.StatusCode, raw)
 	}
 
 	var out paystackRefundResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, fmt.Errorf("paystack: decode refund: %w", err)
 	}
+	if !out.Status {
+		return nil, fmt.Errorf("paystack: refund rejected: %s", out.Message)
+	}
+
+	providerRef := out.Data.Reference
+	if providerRef == "" && out.Data.ID != 0 {
+		providerRef = fmt.Sprintf("%d", out.Data.ID)
+	}
 
 	return &payments.RefundResult{
 		Status:      out.Data.Status,
-		ProviderRef: out.Data.Reference,
+		ProviderRef: providerRef,
 		AmountMinor: out.Data.Amount,
 		RawResponse: raw,
 	}, nil
@@ -244,7 +268,8 @@ type paystackWebhookPayload struct {
 }
 
 func (c *Client) ParseWebhook(rawBody []byte, signatureHeader string) (*payments.WebhookEvent, error) {
-	if signatureHeader == "" {
+	sig := strings.ToLower(strings.TrimSpace(signatureHeader))
+	if sig == "" {
 		return nil, payments.ErrInvalidWebhook
 	}
 
@@ -252,7 +277,7 @@ func (c *Client) ParseWebhook(rawBody []byte, signatureHeader string) (*payments
 	mac.Write(rawBody)
 	expected := hex.EncodeToString(mac.Sum(nil))
 
-	if !hmac.Equal([]byte(expected), []byte(signatureHeader)) {
+	if !hmac.Equal([]byte(expected), []byte(sig)) {
 		return nil, payments.ErrInvalidWebhook
 	}
 

@@ -4,12 +4,10 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 
 	"github.com/1kulture/1kulture-backend/internal/requests"
 	"github.com/1kulture/1kulture-backend/internal/services/interfaces"
 	"github.com/1kulture/1kulture-backend/internal/utils/response"
-	"github.com/1kulture/1kulture-backend/internal/utils/validator"
 
 	_ "github.com/1kulture/1kulture-backend/internal/responses"
 )
@@ -39,17 +37,12 @@ func NewCommissionController(cs interfaces.CommissionService) *CommissionControl
 // @Router /admin/commission/tiers [post]
 func (c *CommissionController) CreateTier(ctx *gin.Context) {
 	var req requests.CreateCommissionTierRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
-		return
-	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 	res, err := c.commissionService.CreateTier(ctx.Request.Context(), &req)
 	if err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Created(ctx, "Commission tier created", res)
@@ -72,7 +65,7 @@ func (c *CommissionController) ListTiers(ctx *gin.Context) {
 	onlyActive, _ := strconv.ParseBool(ctx.DefaultQuery("active_only", "false"))
 	list, err := c.commissionService.ListTiers(ctx.Request.Context(), onlyActive)
 	if err != nil {
-		response.InternalServerError(ctx, "Failed to list tiers")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Tiers retrieved successfully", list)
@@ -96,23 +89,17 @@ func (c *CommissionController) ListTiers(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /admin/commission/tiers/{id} [put]
 func (c *CommissionController) UpdateTier(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid tier id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "commission tier")
+	if !ok {
 		return
 	}
 	var req requests.UpdateCommissionTierRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
-		return
-	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 	res, err := c.commissionService.UpdateTier(ctx.Request.Context(), id, &req)
 	if err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Tier updated successfully", res)
@@ -132,13 +119,12 @@ func (c *CommissionController) UpdateTier(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /admin/commission/tiers/{id} [delete]
 func (c *CommissionController) DeleteTier(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid tier id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "commission tier")
+	if !ok {
 		return
 	}
 	if err := c.commissionService.DeleteTier(ctx.Request.Context(), id); err != nil {
-		response.InternalServerError(ctx, "Failed to delete tier")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Tier deleted successfully", nil)
@@ -191,14 +177,13 @@ func (c *CommissionController) SetOverride(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /admin/commission/overrides/{organizer_id} [get]
 func (c *CommissionController) GetOverride(ctx *gin.Context) {
-	organizerID, err := uuid.Parse(ctx.Param("organizer_id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid organizer id", nil)
+	organizerID, ok := parseUUIDParam(ctx, "organizer_id", "organizer")
+	if !ok {
 		return
 	}
 	res, err := c.commissionService.GetOverride(ctx.Request.Context(), organizerID)
 	if err != nil {
-		response.NotFound(ctx, "No override found")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Override retrieved successfully", res)
@@ -218,13 +203,12 @@ func (c *CommissionController) GetOverride(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /admin/commission/overrides/{organizer_id} [delete]
 func (c *CommissionController) DeleteOverride(ctx *gin.Context) {
-	organizerID, err := uuid.Parse(ctx.Param("organizer_id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid organizer id", nil)
+	organizerID, ok := parseUUIDParam(ctx, "organizer_id", "organizer")
+	if !ok {
 		return
 	}
 	if err := c.commissionService.DeleteOverride(ctx.Request.Context(), organizerID); err != nil {
-		response.InternalServerError(ctx, "Failed to delete override")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Override deleted successfully", nil)

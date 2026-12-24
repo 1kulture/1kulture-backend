@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,6 +25,14 @@ type walletService struct {
 	withdrawalRepo repoInterfaces.WithdrawalRepository
 	ledgerSvc      serviceInterfaces.LedgerService
 	auditLogRepo   repoInterfaces.AuditLogRepository
+	userLocks      sync.Map
+}
+
+func (s *walletService) lockUser(userID uuid.UUID) func() {
+	muVal, _ := s.userLocks.LoadOrStore(userID, &sync.Mutex{})
+	mu := muVal.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
 
 func NewWalletService(
@@ -177,6 +186,9 @@ func (s *walletService) SetPin(ctx context.Context, userID uuid.UUID, req *reque
 }
 
 func (s *walletService) Withdraw(ctx context.Context, userID uuid.UUID, req *requests.WithdrawRequest) (*responses.WithdrawalResponse, error) {
+	unlock := s.lockUser(userID)
+	defer unlock()
+
 	pin, err := s.pinRepo.FindByUser(ctx, userID)
 	if err != nil {
 		return nil, err

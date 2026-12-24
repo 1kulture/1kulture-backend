@@ -115,6 +115,13 @@ func (s *currencyService) Update(ctx context.Context, code string, req *requests
 }
 
 func (s *currencyService) SetDefault(ctx context.Context, code string) error {
+	existing, err := s.currencyRepo.FindByCode(ctx, code)
+	if err != nil {
+		return err
+	}
+	if existing == nil {
+		return fmt.Errorf("currency not found")
+	}
 	if err := s.currencyRepo.SetDefault(ctx, code); err != nil {
 		return err
 	}

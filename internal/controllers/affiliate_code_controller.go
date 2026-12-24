@@ -2,12 +2,10 @@ package controllers
 
 import (
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 
 	"github.com/1kulture/1kulture-backend/internal/requests"
 	serviceInterfaces "github.com/1kulture/1kulture-backend/internal/services/interfaces"
 	"github.com/1kulture/1kulture-backend/internal/utils/response"
-	"github.com/1kulture/1kulture-backend/internal/utils/validator"
 
 	_ "github.com/1kulture/1kulture-backend/internal/responses"
 )
@@ -38,24 +36,21 @@ func NewAffiliateCodeController(s serviceInterfaces.AffiliateCodeService) *Affil
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /partnerships/{id}/affiliate-codes [post]
 func (c *AffiliateCodeController) Create(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid partnership id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "partnership")
+	if !ok {
 		return
 	}
 	var req requests.CreateAffiliateCodeRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	actorID, _ := actorIDFromCtx(ctx)
 	res, err := c.service.Create(ctx.Request.Context(), actorID, id, &req)
 	if err != nil {
-		response.Conflict(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Created(ctx, "Affiliate code created", res)
@@ -75,15 +70,17 @@ func (c *AffiliateCodeController) Create(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /partnerships/{id}/affiliate-codes [get]
 func (c *AffiliateCodeController) List(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid partnership id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "partnership")
+	if !ok {
 		return
 	}
-	viewerID, _ := actorIDFromCtx(ctx)
+	viewerID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	res, err := c.service.List(ctx.Request.Context(), viewerID, id)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Affiliate codes retrieved", res)

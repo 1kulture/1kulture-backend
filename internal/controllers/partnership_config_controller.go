@@ -2,12 +2,10 @@ package controllers
 
 import (
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 
 	"github.com/1kulture/1kulture-backend/internal/requests"
 	serviceInterfaces "github.com/1kulture/1kulture-backend/internal/services/interfaces"
 	"github.com/1kulture/1kulture-backend/internal/utils/response"
-	"github.com/1kulture/1kulture-backend/internal/utils/validator"
 
 	_ "github.com/1kulture/1kulture-backend/internal/responses"
 )
@@ -37,24 +35,21 @@ func NewPartnershipConfigController(s serviceInterfaces.PartnershipConfigService
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/partnership-config [put]
 func (c *PartnershipConfigController) Upsert(ctx *gin.Context) {
-	eventID, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	eventID, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
 	var req requests.EventPartnershipConfigRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	actorID, _ := actorIDFromCtx(ctx)
 	res, err := c.service.UpsertConfig(ctx.Request.Context(), actorID, eventID, &req)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Partnership config saved", res)
@@ -73,14 +68,13 @@ func (c *PartnershipConfigController) Upsert(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/partnership-config [get]
 func (c *PartnershipConfigController) Get(ctx *gin.Context) {
-	eventID, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	eventID, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
 	res, err := c.service.GetConfig(ctx.Request.Context(), eventID, viewerIDFromCtx(ctx))
 	if err != nil {
-		response.NotFound(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Partnership config retrieved", res)
@@ -103,24 +97,21 @@ func (c *PartnershipConfigController) Get(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/partnership-opportunities [post]
 func (c *PartnershipConfigController) AddOpportunity(ctx *gin.Context) {
-	eventID, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	eventID, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
 	var req requests.OpportunityCreateRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	actorID, _ := actorIDFromCtx(ctx)
 	res, err := c.service.AddOpportunity(ctx.Request.Context(), actorID, eventID, &req)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Created(ctx, "Opportunity added", res)
@@ -144,29 +135,25 @@ func (c *PartnershipConfigController) AddOpportunity(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/partnership-opportunities/{opp_id} [put]
 func (c *PartnershipConfigController) UpdateOpportunity(ctx *gin.Context) {
-	eventID, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	eventID, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
-	oppID, err := uuid.Parse(ctx.Param("opp_id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid opportunity id", nil)
+	oppID, ok := parseUUIDParam(ctx, "opp_id", "opportunity")
+	if !ok {
 		return
 	}
 	var req requests.OpportunityUpdateRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	actorID, _ := actorIDFromCtx(ctx)
 	res, err := c.service.UpdateOpportunity(ctx.Request.Context(), actorID, eventID, oppID, &req)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Opportunity updated", res)
@@ -188,19 +175,20 @@ func (c *PartnershipConfigController) UpdateOpportunity(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/partnership-opportunities/{opp_id} [delete]
 func (c *PartnershipConfigController) DeleteOpportunity(ctx *gin.Context) {
-	eventID, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	eventID, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
-	oppID, err := uuid.Parse(ctx.Param("opp_id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid opportunity id", nil)
+	oppID, ok := parseUUIDParam(ctx, "opp_id", "opportunity")
+	if !ok {
 		return
 	}
-	actorID, _ := actorIDFromCtx(ctx)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	if err := c.service.DeleteOpportunity(ctx.Request.Context(), actorID, eventID, oppID); err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Opportunity deleted", nil)
@@ -218,15 +206,14 @@ func (c *PartnershipConfigController) DeleteOpportunity(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/partnership-opportunities [get]
 func (c *PartnershipConfigController) ListOpportunities(ctx *gin.Context) {
-	eventID, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	eventID, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
 	onlyActive := ctx.DefaultQuery("active_only", "false") == "true"
 	list, err := c.service.ListOpportunities(ctx.Request.Context(), eventID, onlyActive)
 	if err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Opportunities retrieved", list)

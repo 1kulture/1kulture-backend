@@ -97,13 +97,35 @@ func (s *refundService) RequestRefund(ctx context.Context, actorID, orderID uuid
 		ticketMap[allTickets[i].ID] = &allTickets[i]
 	}
 
-	var refundAmount int64
+	// Check existing refunds to avoid duplicate refund requests and cap against total paid.
+	existingRefunds, _ := s.refundRepo.FindByOrder(ctx, order.ID)
+	activeTicketIDs := make(map[uuid.UUID]bool)
+	var reservedRefundAmount int64
+	for _, r := range existingRefunds {
+		if r.Status == models.RefundStatusRequested || r.Status == models.RefundStatusApproved || r.Status == models.RefundStatusProcessed {
+			reservedRefundAmount += r.AmountMinor
+			var rIDs []uuid.UUID
+			if err := jsonUnmarshal(r.TicketIDs, &rIDs); err == nil {
+				for _, id := range rIDs {
+					activeTicketIDs[id] = true
+				}
+			}
+		}
+	}
+
+	var refundSubtotal int64
 	var refundTicketIDs []uuid.UUID
+	seenTickets := make(map[uuid.UUID]bool, len(req.TicketIDs))
 	for _, idStr := range req.TicketIDs {
 		tid, err := uuid.Parse(idStr)
 		if err != nil {
 			return nil, fmt.Errorf("invalid ticket id: %s", idStr)
 		}
+		if seenTickets[tid] {
+			continue
+		}
+		seenTickets[tid] = true
+
 		t, ok := ticketMap[tid]
 		if !ok {
 			return nil, fmt.Errorf("ticket %s is not part of this order", tid)
@@ -117,14 +139,29 @@ func (s *refundService) RequestRefund(ctx context.Context, actorID, orderID uuid
 		if t.Status == models.TicketStatusRefunded || t.Status == models.TicketStatusCancelled {
 			return nil, fmt.Errorf("ticket %s is not eligible for refund", t.Code)
 		}
+		if activeTicketIDs[tid] {
+			return nil, fmt.Errorf("ticket %s already has a pending or processed refund", t.Code)
+		}
 		refundTicketIDs = append(refundTicketIDs, tid)
 		// Refund per-ticket price = order item unit price. We look it up by order_item.
 		for _, item := range order.Items {
 			if item.ID == t.OrderItemID {
-				refundAmount += item.UnitPriceMinor
+				refundSubtotal += item.UnitPriceMinor
 				break
 			}
 		}
+	}
+
+	refundAmount := refundSubtotal
+	if order.DiscountMinor > 0 && order.SubtotalMinor > 0 {
+		refundAmount = refundSubtotal * order.TotalMinor / order.SubtotalMinor
+	}
+	remainingRefundable := order.TotalMinor - reservedRefundAmount
+	if remainingRefundable < 0 {
+		remainingRefundable = 0
+	}
+	if refundAmount > remainingRefundable {
+		refundAmount = remainingRefundable
 	}
 
 	if refundAmount <= 0 {
@@ -240,7 +277,8 @@ func (s *refundService) DecideRefund(ctx context.Context, actorID, refundID uuid
 		}
 	}
 
-	// Ledger entry
+	// Ledger entry (attach Event so organizer OwnerID is populated correctly)
+	order.Event = *event
 	if err := s.ledgerSvc.RecordRefund(ctx, order, refund); err != nil {
 		logger.Error("Failed to record refund ledger: ", err)
 	}

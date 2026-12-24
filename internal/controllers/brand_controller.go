@@ -1,16 +1,12 @@
 package controllers
 
 import (
-	"strconv"
-
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 
 	"github.com/1kulture/1kulture-backend/internal/requests"
 	serviceInterfaces "github.com/1kulture/1kulture-backend/internal/services/interfaces"
 	"github.com/1kulture/1kulture-backend/internal/utils/logger"
 	"github.com/1kulture/1kulture-backend/internal/utils/response"
-	"github.com/1kulture/1kulture-backend/internal/utils/validator"
 
 	_ "github.com/1kulture/1kulture-backend/internal/responses"
 )
@@ -40,19 +36,17 @@ func NewBrandController(s serviceInterfaces.BrandProfileService) *BrandControlle
 // @Router /brands/profile [post]
 func (c *BrandController) Create(ctx *gin.Context) {
 	var req requests.CreateBrandProfileRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	userID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	userID, _ := actorIDFromCtx(ctx)
 	res, err := c.service.CreateForUser(ctx.Request.Context(), userID, &req)
 	if err != nil {
 		logger.WithRequest(ctx).Error("CreateBrandProfile: ", err)
-		response.Conflict(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Created(ctx, "Brand profile created successfully", res)
@@ -70,10 +64,13 @@ func (c *BrandController) Create(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /brands/profile [get]
 func (c *BrandController) GetMine(ctx *gin.Context) {
-	userID, _ := actorIDFromCtx(ctx)
+	userID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	res, err := c.service.GetMine(ctx.Request.Context(), userID)
 	if err != nil {
-		response.NotFound(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Brand profile retrieved", res)
@@ -95,18 +92,16 @@ func (c *BrandController) GetMine(ctx *gin.Context) {
 // @Router /brands/profile [put]
 func (c *BrandController) UpdateMine(ctx *gin.Context) {
 	var req requests.UpdateBrandProfileRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	userID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	userID, _ := actorIDFromCtx(ctx)
 	res, err := c.service.Update(ctx.Request.Context(), userID, &req)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Brand profile updated", res)
@@ -127,14 +122,13 @@ func (c *BrandController) UpdateMine(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /brands/{id} [get]
 func (c *BrandController) GetByID(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid brand id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "brand")
+	if !ok {
 		return
 	}
 	res, err := c.service.GetByID(ctx.Request.Context(), id)
 	if err != nil {
-		response.NotFound(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Brand profile retrieved", res)
@@ -158,11 +152,10 @@ func (c *BrandController) GetByID(ctx *gin.Context) {
 func (c *BrandController) List(ctx *gin.Context) {
 	industry := ctx.Query("industry")
 	location := ctx.Query("location")
-	page, _ := strconv.Atoi(ctx.DefaultQuery("page", "1"))
-	perPage, _ := strconv.Atoi(ctx.DefaultQuery("per_page", "20"))
+	page, perPage := parsePagination(ctx, 20)
 	list, total, err := c.service.List(ctx.Request.Context(), industry, location, page, perPage)
 	if err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Paginated(ctx, "Brands retrieved", list, page, perPage, total)

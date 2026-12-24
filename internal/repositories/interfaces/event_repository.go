@@ -9,22 +9,25 @@ import (
 )
 
 type EventListFilter struct {
-	OrganizerID        *uuid.UUID
-	Category           string
-	City               string
-	VenueState         string
-	Country            string
-	Status             string
-	EventType          string
-	PriceType          string // free | paid
-	Search             string
-	StartFrom          *time.Time
-	StartTo            *time.Time
-	Featured           *bool
-	PublicOnly         bool
-	IncludeAllStatuses bool
-	Page               int
-	PerPage            int
+	OrganizerID           *uuid.UUID
+	Category              string
+	Categories            []string
+	City                  string
+	VenueState            string
+	Country               string
+	Status                string
+	EventType             string
+	PriceType             string // free | paid
+	Search                string
+	StartFrom             *time.Time
+	StartTo               *time.Time
+	Featured              *bool
+	PublicOnly            bool
+	IncludeOwnerID        *uuid.UUID
+	IncludeAllStatuses    bool
+	AllowAdminAllStatuses bool
+	Page                  int
+	PerPage               int
 }
 
 type EventRepository interface {

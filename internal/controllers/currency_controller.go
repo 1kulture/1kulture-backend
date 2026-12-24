@@ -9,7 +9,6 @@ import (
 	"github.com/1kulture/1kulture-backend/internal/services/interfaces"
 	"github.com/1kulture/1kulture-backend/internal/utils/logger"
 	"github.com/1kulture/1kulture-backend/internal/utils/response"
-	"github.com/1kulture/1kulture-backend/internal/utils/validator"
 
 	_ "github.com/1kulture/1kulture-backend/internal/responses"
 )
@@ -73,7 +72,7 @@ func (c *CurrencyController) ListAdmin(ctx *gin.Context) {
 	onlyEnabled, _ := strconv.ParseBool(ctx.DefaultQuery("enabled", "false"))
 	list, err := c.currencyService.List(ctx.Request.Context(), onlyEnabled)
 	if err != nil {
-		response.InternalServerError(ctx, "Failed to list currencies")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Currencies retrieved successfully", list)
@@ -91,7 +90,7 @@ func (c *CurrencyController) ListAdmin(ctx *gin.Context) {
 func (c *CurrencyController) ListEnabled(ctx *gin.Context) {
 	list, err := c.currencyService.List(ctx.Request.Context(), true)
 	if err != nil {
-		response.InternalServerError(ctx, "Failed to list currencies")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Currencies retrieved successfully", list)
@@ -117,21 +116,12 @@ func (c *CurrencyController) ListEnabled(ctx *gin.Context) {
 func (c *CurrencyController) Update(ctx *gin.Context) {
 	code := ctx.Param("code")
 	var req requests.UpdateCurrencyRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
-		return
-	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
 	res, err := c.currencyService.Update(ctx.Request.Context(), code, &req)
 	if err != nil {
-		if err.Error() == "currency not found" {
-			response.NotFound(ctx, err.Error())
-			return
-		}
-		response.InternalServerError(ctx, "Failed to update currency")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Currency updated successfully", res)
@@ -154,7 +144,7 @@ func (c *CurrencyController) Update(ctx *gin.Context) {
 func (c *CurrencyController) SetDefault(ctx *gin.Context) {
 	code := ctx.Param("code")
 	if err := c.currencyService.SetDefault(ctx.Request.Context(), code); err != nil {
-		response.InternalServerError(ctx, "Failed to set default currency")
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Default currency updated", nil)

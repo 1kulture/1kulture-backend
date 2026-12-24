@@ -1,8 +1,6 @@
 package controllers
 
 import (
-	"strconv"
-
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
@@ -11,7 +9,6 @@ import (
 	serviceInterfaces "github.com/1kulture/1kulture-backend/internal/services/interfaces"
 	"github.com/1kulture/1kulture-backend/internal/utils/logger"
 	"github.com/1kulture/1kulture-backend/internal/utils/response"
-	"github.com/1kulture/1kulture-backend/internal/utils/validator"
 
 	_ "github.com/1kulture/1kulture-backend/internal/responses"
 )
@@ -41,25 +38,22 @@ func NewPartnershipController(s serviceInterfaces.PartnershipService) *Partnersh
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/partnership-requests [post]
 func (c *PartnershipController) Create(ctx *gin.Context) {
-	eventID, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	eventID, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
 	var req requests.PartnershipRequestCreate
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(ctx, "Invalid request body", err.Error())
+	if !bindAndValidate(ctx, &req) {
 		return
 	}
-	if errs := validator.Struct(req); errs != nil {
-		response.ValidationError(ctx, errs)
+	userID, ok := requireActorID(ctx)
+	if !ok {
 		return
 	}
-	userID, _ := actorIDFromCtx(ctx)
 	res, err := c.service.CreateRequest(ctx.Request.Context(), userID, eventID, &req)
 	if err != nil {
 		logger.WithRequest(ctx).Error("CreatePartnershipRequest: ", err)
-		response.Conflict(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Created(ctx, "Partnership requested", res)
@@ -81,12 +75,14 @@ func (c *PartnershipController) Create(ctx *gin.Context) {
 // @Router /brands/partnerships [get]
 func (c *PartnershipController) ListMine(ctx *gin.Context) {
 	status := ctx.Query("status")
-	page, _ := strconv.Atoi(ctx.DefaultQuery("page", "1"))
-	perPage, _ := strconv.Atoi(ctx.DefaultQuery("per_page", "20"))
-	userID, _ := actorIDFromCtx(ctx)
+	page, perPage := parsePagination(ctx, 20)
+	userID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	list, total, err := c.service.ListMyBrandRequests(ctx.Request.Context(), userID, status, page, perPage)
 	if err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Paginated(ctx, "Partnership requests retrieved", list, page, perPage, total)
@@ -108,17 +104,21 @@ func (c *PartnershipController) ListMine(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /partnerships/{id}/cancel [post]
 func (c *PartnershipController) Cancel(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid partnership id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "partnership")
+	if !ok {
 		return
 	}
 	var req requests.PartnershipDeclineRequest
-	_ = ctx.ShouldBindJSON(&req)
-	userID, _ := actorIDFromCtx(ctx)
+	if !bindOptionalAndValidate(ctx, &req) {
+		return
+	}
+	userID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	res, err := c.service.CancelRequest(ctx.Request.Context(), userID, id, &req)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Partnership request cancelled", res)
@@ -142,18 +142,19 @@ func (c *PartnershipController) Cancel(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /events/{id}/partnership-requests [get]
 func (c *PartnershipController) ListEventRequests(ctx *gin.Context) {
-	eventID, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	eventID, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
 	status := ctx.Query("status")
-	page, _ := strconv.Atoi(ctx.DefaultQuery("page", "1"))
-	perPage, _ := strconv.Atoi(ctx.DefaultQuery("per_page", "20"))
-	actorID, _ := actorIDFromCtx(ctx)
+	page, perPage := parsePagination(ctx, 20)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	list, total, err := c.service.ListEventRequests(ctx.Request.Context(), actorID, eventID, status, page, perPage)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Paginated(ctx, "Partnership requests retrieved", list, page, perPage, total)
@@ -177,18 +178,22 @@ func (c *PartnershipController) ListEventRequests(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /partnerships/{id}/decide [post]
 func (c *PartnershipController) Decide(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid partnership id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "partnership")
+	if !ok {
 		return
 	}
 	accept := ctx.DefaultQuery("accept", "false") == "true"
 	var req requests.PartnershipDeclineRequest
-	_ = ctx.ShouldBindJSON(&req)
-	actorID, _ := actorIDFromCtx(ctx)
+	if !bindOptionalAndValidate(ctx, &req) {
+		return
+	}
+	actorID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	res, err := c.service.DecideRequest(ctx.Request.Context(), actorID, id, accept, req.Reason)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Partnership decision recorded", res)
@@ -209,15 +214,17 @@ func (c *PartnershipController) Decide(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /partnerships/{id}/activate [post]
 func (c *PartnershipController) Activate(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid partnership id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "partnership")
+	if !ok {
 		return
 	}
-	actorID, _ := actorIDFromCtx(ctx)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	res, err := c.service.MarkActivated(ctx.Request.Context(), actorID, id)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Partnership activated", res)
@@ -238,15 +245,17 @@ func (c *PartnershipController) Activate(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /partnerships/{id}/complete [post]
 func (c *PartnershipController) Complete(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid partnership id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "partnership")
+	if !ok {
 		return
 	}
-	actorID, _ := actorIDFromCtx(ctx)
+	actorID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	res, err := c.service.MarkCompleted(ctx.Request.Context(), actorID, id)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Partnership completed", res)
@@ -267,15 +276,17 @@ func (c *PartnershipController) Complete(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /partnerships/{id} [get]
 func (c *PartnershipController) Get(ctx *gin.Context) {
-	id, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid partnership id", nil)
+	id, ok := parseUUIDParam(ctx, "id", "partnership")
+	if !ok {
 		return
 	}
-	viewerID, _ := actorIDFromCtx(ctx)
+	viewerID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	res, err := c.service.GetRequest(ctx.Request.Context(), viewerID, id)
 	if err != nil {
-		response.NotFound(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Partnership retrieved", res)
@@ -299,16 +310,19 @@ func (c *PartnershipController) Dashboard(ctx *gin.Context) {
 	var eventID *uuid.UUID
 	if v := ctx.Query("event_id"); v != "" {
 		id, err := uuid.Parse(v)
-		if err != nil {
-			response.BadRequest(ctx, "Invalid event_id", nil)
+		if err != nil || id == uuid.Nil {
+			response.BadRequest(ctx, "Invalid event_id: expected a valid UUID", nil)
 			return
 		}
 		eventID = &id
 	}
-	viewerID, _ := actorIDFromCtx(ctx)
+	viewerID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	res, err := c.service.Dashboard(ctx.Request.Context(), viewerID, eventID)
 	if err != nil {
-		response.BadRequest(ctx, err.Error(), nil)
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Dashboard retrieved", res)
@@ -331,9 +345,11 @@ func (c *PartnershipController) Dashboard(ctx *gin.Context) {
 // @Router /admin/partnerships [get]
 func (c *PartnershipController) AdminList(ctx *gin.Context) {
 	status := ctx.Query("status")
-	page, _ := strconv.Atoi(ctx.DefaultQuery("page", "1"))
-	perPage, _ := strconv.Atoi(ctx.DefaultQuery("per_page", "20"))
-	viewerID, _ := actorIDFromCtx(ctx)
+	page, perPage := parsePagination(ctx, 20)
+	viewerID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	filter := interfaces.PartnershipRequestFilter{
 		Status:  status,
 		Page:    page,
@@ -341,7 +357,7 @@ func (c *PartnershipController) AdminList(ctx *gin.Context) {
 	}
 	list, total, err := c.service.ListAll(ctx.Request.Context(), filter, viewerID)
 	if err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Paginated(ctx, "Partnerships retrieved", list, page, perPage, total)

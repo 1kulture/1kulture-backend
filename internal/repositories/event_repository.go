@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -88,6 +89,16 @@ func (r *eventRepository) List(ctx context.Context, filter interfaces.EventListF
 	}
 	if filter.Category != "" {
 		q = q.Where("LOWER(category) = LOWER(?)", filter.Category)
+	} else if len(filter.Categories) > 0 {
+		cats := make([]string, 0, len(filter.Categories))
+		for _, c := range filter.Categories {
+			if trimmed := strings.ToLower(strings.TrimSpace(c)); trimmed != "" {
+				cats = append(cats, trimmed)
+			}
+		}
+		if len(cats) > 0 {
+			q = q.Where("LOWER(category) IN ?", cats)
+		}
 	}
 	if filter.City != "" {
 		q = q.Where("LOWER(venue_city) = LOWER(?)", filter.City)
@@ -105,7 +116,15 @@ func (r *eventRepository) List(ctx context.Context, filter interfaces.EventListF
 		q = q.Where("status = ?", string(models.EventStatusPublished))
 	}
 	if filter.PublicOnly {
-		q = q.Where("visibility = ?", string(models.EventVisibilityPublic))
+		if filter.IncludeOwnerID != nil {
+			q = q.Where("((visibility = ? AND status = ?) OR organizer_id = ?)",
+				string(models.EventVisibilityPublic),
+				string(models.EventStatusPublished),
+				*filter.IncludeOwnerID,
+			)
+		} else {
+			q = q.Where("visibility = ?", string(models.EventVisibilityPublic))
+		}
 	}
 	if filter.EventType != "" {
 		q = q.Where("event_type = ?", filter.EventType)
@@ -117,7 +136,7 @@ func (r *eventRepository) List(ctx context.Context, filter interfaces.EventListF
 	}
 	if filter.Search != "" {
 		like := "%" + filter.Search + "%"
-		q = q.Where("(LOWER(title) LIKE LOWER(?) OR LOWER(summary) LIKE LOWER(?) OR LOWER(venue_city) LIKE LOWER(?))", like, like, like)
+		q = q.Where("(LOWER(title) LIKE LOWER(?) OR LOWER(summary) LIKE LOWER(?) OR LOWER(venue_name) LIKE LOWER(?) OR LOWER(venue_city) LIKE LOWER(?) OR LOWER(venue_state) LIKE LOWER(?) OR LOWER(category) LIKE LOWER(?))", like, like, like, like, like, like)
 	}
 	if filter.StartFrom != nil {
 		q = q.Where("start_at >= ?", *filter.StartFrom)

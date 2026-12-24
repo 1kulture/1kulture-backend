@@ -4,7 +4,6 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 
 	serviceInterfaces "github.com/1kulture/1kulture-backend/internal/services/interfaces"
 	"github.com/1kulture/1kulture-backend/internal/utils/logger"
@@ -44,8 +43,7 @@ func NewBrandDiscoveryController(s serviceInterfaces.BrandDiscoveryService) *Bra
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /brands/discover [get]
 func (c *BrandDiscoveryController) DiscoverEvents(ctx *gin.Context) {
-	page, _ := strconv.Atoi(ctx.DefaultQuery("page", "1"))
-	perPage, _ := strconv.Atoi(ctx.DefaultQuery("per_page", "20"))
+	page, perPage := parsePagination(ctx, 20)
 	minAud, _ := strconv.Atoi(ctx.DefaultQuery("min_audience", "0"))
 	maxAud, _ := strconv.Atoi(ctx.DefaultQuery("max_audience", "0"))
 
@@ -62,11 +60,14 @@ func (c *BrandDiscoveryController) DiscoverEvents(ctx *gin.Context) {
 		Page:            page,
 		PerPage:         perPage,
 	}
-	userID, _ := actorIDFromCtx(ctx)
+	userID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	list, total, err := c.service.DiscoverEvents(ctx.Request.Context(), userID, filter)
 	if err != nil {
 		logger.WithRequest(ctx).Error("DiscoverEvents: ", err)
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.Paginated(ctx, "Events retrieved", list, page, perPage, total)
@@ -86,10 +87,13 @@ func (c *BrandDiscoveryController) DiscoverEvents(ctx *gin.Context) {
 // @Router /brands/recommended [get]
 func (c *BrandDiscoveryController) Recommended(ctx *gin.Context) {
 	limit, _ := strconv.Atoi(ctx.DefaultQuery("limit", "10"))
-	userID, _ := actorIDFromCtx(ctx)
+	userID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	list, err := c.service.Recommended(ctx.Request.Context(), userID, limit)
 	if err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Recommended events retrieved", list)
@@ -107,10 +111,13 @@ func (c *BrandDiscoveryController) Recommended(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /brands/dashboard [get]
 func (c *BrandDiscoveryController) Dashboard(ctx *gin.Context) {
-	userID, _ := actorIDFromCtx(ctx)
+	userID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	res, err := c.service.Dashboard(ctx.Request.Context(), userID)
 	if err != nil {
-		response.InternalServerError(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Dashboard retrieved", res)
@@ -130,15 +137,17 @@ func (c *BrandDiscoveryController) Dashboard(ctx *gin.Context) {
 // @Failure 500 {object} responses.ErrorResponse "Internal server error"
 // @Router /brands/events/{id} [get]
 func (c *BrandDiscoveryController) EventDetail(ctx *gin.Context) {
-	eventID, err := uuid.Parse(ctx.Param("id"))
-	if err != nil {
-		response.BadRequest(ctx, "Invalid event id", nil)
+	eventID, ok := parseUUIDParam(ctx, "id", "event")
+	if !ok {
 		return
 	}
-	userID, _ := actorIDFromCtx(ctx)
+	userID, ok := requireActorID(ctx)
+	if !ok {
+		return
+	}
 	event, cfg, err := c.service.GetEventDetail(ctx.Request.Context(), userID, eventID)
 	if err != nil {
-		response.NotFound(ctx, err.Error())
+		handleDomainError(ctx, err)
 		return
 	}
 	response.OK(ctx, "Event retrieved", gin.H{

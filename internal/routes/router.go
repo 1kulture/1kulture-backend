@@ -15,6 +15,7 @@ import (
 	"github.com/1kulture/1kulture-backend/internal/services"
 	"github.com/1kulture/1kulture-backend/internal/utils/email"
 	"github.com/1kulture/1kulture-backend/internal/utils/jwt"
+	"github.com/1kulture/1kulture-backend/internal/utils/response"
 )
 
 func SetupRouter(
@@ -25,6 +26,7 @@ func SetupRouter(
 	paymentProvider payments.PaymentProvider,
 ) *gin.Engine {
 	router := gin.New()
+	router.HandleMethodNotAllowed = true
 
 	// Global middleware
 	router.Use(middleware.LoggerMiddleware())
@@ -439,18 +441,18 @@ func SetupRouter(
 			protectedRoutes.GET("/support/tickets/:id", engagementController.GetSupportTicket)
 
 			// ---------- PHASE 2A: Brand Partnerships ----------
+			// Brand discovery (register static paths before /brands/:id)
+			protectedRoutes.GET("/brands/discover", brandDiscoveryController.DiscoverEvents)
+			protectedRoutes.GET("/brands/recommended", brandDiscoveryController.Recommended)
+			protectedRoutes.GET("/brands/dashboard", brandDiscoveryController.Dashboard)
+			protectedRoutes.GET("/brands/events/:id", brandDiscoveryController.EventDetail)
+
 			// Brand profile
 			protectedRoutes.POST("/brands/profile", brandController.Create)
 			protectedRoutes.GET("/brands/profile", brandController.GetMine)
 			protectedRoutes.PUT("/brands/profile", brandController.UpdateMine)
 			protectedRoutes.GET("/brands", brandController.List)
 			protectedRoutes.GET("/brands/:id", brandController.GetByID)
-
-			// Brand discovery
-			protectedRoutes.GET("/brands/discover", brandDiscoveryController.DiscoverEvents)
-			protectedRoutes.GET("/brands/recommended", brandDiscoveryController.Recommended)
-			protectedRoutes.GET("/brands/dashboard", brandDiscoveryController.Dashboard)
-			protectedRoutes.GET("/brands/events/:id", brandDiscoveryController.EventDetail)
 
 			// Brand partnership requests
 			protectedRoutes.POST("/events/:id/partnership-requests", partnershipController.Create)
@@ -599,6 +601,20 @@ func SetupRouter(
 			}
 		}
 		c.JSON(200, gin.H{"status": "ok", "timestamp": time.Now().UTC()})
+	})
+
+	// Consistent JSON responses for unknown endpoints & wrong HTTP methods
+	router.NoRoute(func(c *gin.Context) {
+		response.EndpointNotFound(c, gin.H{
+			"method": c.Request.Method,
+			"path":   c.Request.URL.Path,
+		})
+	})
+	router.NoMethod(func(c *gin.Context) {
+		response.MethodNotAllowed(c, gin.H{
+			"method": c.Request.Method,
+			"path":   c.Request.URL.Path,
+		})
 	})
 
 	return router

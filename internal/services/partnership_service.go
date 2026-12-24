@@ -139,6 +139,9 @@ func (s *partnershipService) CreateRequest(ctx context.Context, brandUserID, eve
 
 	s.audit(ctx, &brandUserID, "PARTNERSHIP_REQUESTED", pr.ID.String())
 	full, _ := s.requestRepo.FindWithRelations(ctx, pr.ID)
+	if full == nil {
+		full = pr
+	}
 	return toPartnershipResponse(full), nil
 }
 
@@ -197,6 +200,9 @@ func (s *partnershipService) CancelRequest(ctx context.Context, brandUserID, req
 
 	s.audit(ctx, &brandUserID, "PARTNERSHIP_CANCELLED_BY_BRAND", pr.ID.String())
 	full, _ := s.requestRepo.FindWithRelations(ctx, pr.ID)
+	if full == nil {
+		full = pr
+	}
 	return toPartnershipResponse(full), nil
 }
 
@@ -291,6 +297,9 @@ func (s *partnershipService) DecideRequest(ctx context.Context, actorID, request
 
 	s.audit(ctx, &actorID, "PARTNERSHIP_DECIDED", pr.ID.String())
 	full, _ := s.requestRepo.FindWithRelations(ctx, pr.ID)
+	if full == nil {
+		full = pr
+	}
 	return toPartnershipResponse(full), nil
 }
 
@@ -329,6 +338,9 @@ func (s *partnershipService) MarkActivated(ctx context.Context, actorID, request
 
 	s.audit(ctx, &actorID, "PARTNERSHIP_ACTIVATED", pr.ID.String())
 	full, _ := s.requestRepo.FindWithRelations(ctx, pr.ID)
+	if full == nil {
+		full = pr
+	}
 	return toPartnershipResponse(full), nil
 }
 
@@ -367,6 +379,9 @@ func (s *partnershipService) MarkCompleted(ctx context.Context, actorID, request
 
 	s.audit(ctx, &actorID, "PARTNERSHIP_COMPLETED", pr.ID.String())
 	full, _ := s.requestRepo.FindWithRelations(ctx, pr.ID)
+	if full == nil {
+		full = pr
+	}
 	return toPartnershipResponse(full), nil
 }
 

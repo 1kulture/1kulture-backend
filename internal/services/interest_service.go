@@ -109,21 +109,18 @@ func (s *interestService) UpdateMyInterests(ctx context.Context, userID uuid.UUI
 }
 
 func (s *interestService) GetInterestSlugs(ctx context.Context, userID uuid.UUID) ([]string, error) {
-	ids, err := s.interestRepo.ListCategoryIDsByUser(ctx, userID)
+	rows, err := s.interestRepo.ListByUser(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	if len(ids) == 0 {
+	if len(rows) == 0 {
 		return nil, nil
 	}
-	// Fetch slugs
-	out := make([]string, 0, len(ids))
-	for _, id := range ids {
-		c, err := s.categoryRepo.FindByID(ctx, id)
-		if err != nil || c == nil {
-			continue
+	out := make([]string, 0, len(rows))
+	for i := range rows {
+		if slug := strings.TrimSpace(rows[i].Category.Slug); slug != "" {
+			out = append(out, slug)
 		}
-		out = append(out, c.Slug)
 	}
 	return out, nil
 }
