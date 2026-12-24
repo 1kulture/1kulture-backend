@@ -52,6 +52,11 @@ type EventResponse struct {
 
 	Currency string `json:"currency"`
 
+	MinPriceMinor    *int64 `json:"min_price_minor,omitempty"`
+	MaxPriceMinor    *int64 `json:"max_price_minor,omitempty"`
+	HasFreeTickets   bool   `json:"has_free_tickets"`
+	TicketsRemaining int    `json:"tickets_remaining"`
+
 	PublishedAt  *time.Time `json:"published_at,omitempty"`
 	CancelledAt  *time.Time `json:"cancelled_at,omitempty"`
 	CancelReason string     `json:"cancel_reason,omitempty"`

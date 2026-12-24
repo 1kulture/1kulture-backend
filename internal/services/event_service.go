@@ -409,6 +409,47 @@ func (s *eventService) ListSavedEvents(ctx context.Context, userID uuid.UUID, pa
 	return summaries, total, nil
 }
 
+type eventPricingSummary struct {
+	minPriceMinor    *int64
+	maxPriceMinor    *int64
+	hasFreeTickets   bool
+	ticketsRemaining int
+}
+
+func computeEventPricing(tts []models.TicketType) eventPricingSummary {
+	var out eventPricingSummary
+	var minPrice, maxPrice int64
+	hasTier := false
+	for _, tt := range tts {
+		if !tt.IsActive {
+			continue
+		}
+		out.ticketsRemaining += tt.Remaining()
+		if tt.PriceMinor == 0 {
+			out.hasFreeTickets = true
+		}
+		if !hasTier {
+			minPrice = tt.PriceMinor
+			maxPrice = tt.PriceMinor
+			hasTier = true
+		} else {
+			if tt.PriceMinor < minPrice {
+				minPrice = tt.PriceMinor
+			}
+			if tt.PriceMinor > maxPrice {
+				maxPrice = tt.PriceMinor
+			}
+		}
+	}
+	if hasTier {
+		minCopy := minPrice
+		maxCopy := maxPrice
+		out.minPriceMinor = &minCopy
+		out.maxPriceMinor = &maxCopy
+	}
+	return out
+}
+
 func (s *eventService) enrichEventSummaries(ctx context.Context, events []models.Event, viewerID *uuid.UUID) []responses.EventSummaryResponse {
 	out := make([]responses.EventSummaryResponse, len(events))
 	if len(events) == 0 {
@@ -432,35 +473,11 @@ func (s *eventService) enrichEventSummaries(ctx context.Context, events []models
 
 			if s.ttRepo != nil {
 				if tts, err := s.ttRepo.FindByEvent(ctx, eventID, false); err == nil {
-					var minPrice, maxPrice int64
-					hasTier := false
-					for _, tt := range tts {
-						if !tt.IsActive {
-							continue
-						}
-						out[idx].TicketsRemaining += tt.Remaining()
-						if tt.PriceMinor == 0 {
-							out[idx].HasFreeTickets = true
-						}
-						if !hasTier {
-							minPrice = tt.PriceMinor
-							maxPrice = tt.PriceMinor
-							hasTier = true
-						} else {
-							if tt.PriceMinor < minPrice {
-								minPrice = tt.PriceMinor
-							}
-							if tt.PriceMinor > maxPrice {
-								maxPrice = tt.PriceMinor
-							}
-						}
-					}
-					if hasTier {
-						minCopy := minPrice
-						maxCopy := maxPrice
-						out[idx].MinPriceMinor = &minCopy
-						out[idx].MaxPriceMinor = &maxCopy
-					}
+					p := computeEventPricing(tts)
+					out[idx].MinPriceMinor = p.minPriceMinor
+					out[idx].MaxPriceMinor = p.maxPriceMinor
+					out[idx].HasFreeTickets = p.hasFreeTickets
+					out[idx].TicketsRemaining = p.ticketsRemaining
 				}
 			}
 			if viewerID != nil && s.followerRepo != nil {
@@ -997,6 +1014,13 @@ func (s *eventService) buildResponse(ctx context.Context, e *models.Event, viewe
 		isFollowing, _ = s.followerRepo.IsFollowing(ctx, e.ID, *viewerID)
 	}
 
+	var pricing eventPricingSummary
+	if s.ttRepo != nil {
+		if tts, err := s.ttRepo.FindByEvent(ctx, e.ID, false); err == nil {
+			pricing = computeEventPricing(tts)
+		}
+	}
+
 	res := &responses.EventResponse{
 		ID:               e.ID,
 		OrganizerID:      e.OrganizerID,
@@ -1032,6 +1056,10 @@ func (s *eventService) buildResponse(ctx context.Context, e *models.Event, viewe
 		RefundPolicy:     e.RefundPolicy,
 		RefundPolicyDays: e.RefundPolicyDays,
 		Currency:         e.Currency,
+		MinPriceMinor:    pricing.minPriceMinor,
+		MaxPriceMinor:    pricing.maxPriceMinor,
+		HasFreeTickets:   pricing.hasFreeTickets,
+		TicketsRemaining: pricing.ticketsRemaining,
 		PublishedAt:      e.PublishedAt,
 		CancelledAt:      e.CancelledAt,
 		CancelReason:     e.CancelReason,
