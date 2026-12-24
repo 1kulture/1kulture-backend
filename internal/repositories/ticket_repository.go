@@ -86,11 +86,12 @@ func (r *ticketRepository) FindByUserFiltered(ctx context.Context, userID uuid.U
 	}
 	q := r.db.WithContext(ctx).Model(&models.Ticket{}).Where("tickets.user_id = ?", userID)
 	q = applyTicketFilter(q, filter)
-	if err := q.Count(&total).Error; err != nil {
+	if err := q.Session(&gorm.Session{}).Count(&total).Error; err != nil {
 		return nil, 0, fmt.Errorf("failed to count tickets: %w", err)
 	}
 	offset := (page - 1) * perPage
-	if err := q.Preload("TicketType").Preload("Event").
+	if err := q.Select("tickets.*").
+		Preload("TicketType").Preload("Event").
 		Order("tickets.created_at desc").
 		Limit(perPage).Offset(offset).
 		Find(&list).Error; err != nil {
@@ -114,11 +115,12 @@ func (r *ticketRepository) FindByEventFiltered(ctx context.Context, eventID uuid
 	}
 	q := r.db.WithContext(ctx).Model(&models.Ticket{}).Where("tickets.event_id = ?", eventID)
 	q = applyTicketFilter(q, filter)
-	if err := q.Count(&total).Error; err != nil {
+	if err := q.Session(&gorm.Session{}).Count(&total).Error; err != nil {
 		return nil, 0, fmt.Errorf("failed to count event tickets: %w", err)
 	}
 	offset := (page - 1) * perPage
-	if err := q.Preload("TicketType").Preload("Event").
+	if err := q.Select("tickets.*").
+		Preload("TicketType").Preload("Event").
 		Order("tickets.created_at desc").
 		Limit(perPage).Offset(offset).
 		Find(&list).Error; err != nil {

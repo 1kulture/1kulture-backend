@@ -82,6 +82,8 @@ func (r *orderRepository) FindWithItems(ctx context.Context, id uuid.UUID) (*mod
 	if err := r.db.WithContext(ctx).
 		Preload("Items").
 		Preload("Tickets").
+		Preload("Tickets.TicketType").
+		Preload("Tickets.Event").
 		First(&o, "id = ?", id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil
@@ -114,14 +116,23 @@ func (r *orderRepository) Update(ctx context.Context, order *models.Order) error
 }
 
 func (r *orderRepository) ListByUser(ctx context.Context, userID uuid.UUID, page, perPage int) ([]models.Order, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if perPage < 1 || perPage > 100 {
+		perPage = 20
+	}
 	var list []models.Order
 	var total int64
 	q := r.db.WithContext(ctx).Model(&models.Order{}).Where("user_id = ?", userID)
-	if err := q.Count(&total).Error; err != nil {
+	if err := q.Session(&gorm.Session{}).Count(&total).Error; err != nil {
 		return nil, 0, fmt.Errorf("failed to count orders: %w", err)
 	}
 	offset := (page - 1) * perPage
-	if err := q.Preload("Items").Preload("Tickets").
+	if err := q.Preload("Items").
+		Preload("Tickets").
+		Preload("Tickets.TicketType").
+		Preload("Tickets.Event").
 		Order("created_at desc").
 		Limit(perPage).Offset(offset).
 		Find(&list).Error; err != nil {
