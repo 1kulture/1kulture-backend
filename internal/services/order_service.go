@@ -232,11 +232,10 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req *r
 		return nil, err
 	}
 
-	// Promo code
+	// Promo code (optional — skip when omitted, empty, or whitespace-only)
 	var discount int64
 	var promoID *uuid.UUID
-	if req.PromoCode != "" {
-		code := strings.ToUpper(strings.TrimSpace(req.PromoCode))
+	if code := strings.ToUpper(strings.TrimSpace(req.PromoCode)); code != "" {
 		pc, err := s.promoRepo.FindByCode(ctx, code)
 		if err != nil {
 			releaseAll()

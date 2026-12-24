@@ -8,7 +8,7 @@ type OrderItemInput struct {
 type CreateOrderRequest struct {
 	EventID        string           `json:"event_id" validate:"required,uuid"`
 	Items          []OrderItemInput `json:"items" validate:"required,min=1,max=10,dive"`
-	PromoCode      string           `json:"promo_code,omitempty" validate:"omitempty,min=3,max=50"`
+	PromoCode      string           `json:"promo_code,omitempty" validate:"omitempty,max=50"`
 	IdempotencyKey string           `json:"idempotency_key" validate:"omitempty,max=100"`
 
 	// Buyer details — optional; defaults to user profile
