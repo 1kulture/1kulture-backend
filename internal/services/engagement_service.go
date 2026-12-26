@@ -17,16 +17,17 @@ import (
 )
 
 type engagementService struct {
-	inquiryRepo  repoInterfaces.EventInquiryRepository
-	reportRepo   repoInterfaces.EventReportRepository
-	supportRepo  repoInterfaces.SupportTicketRepository
-	eventRepo    repoInterfaces.EventRepository
-	coOrgRepo    repoInterfaces.EventCoOrganizerRepository
-	orderRepo    repoInterfaces.OrderRepository
-	ticketRepo   repoInterfaces.TicketRepository
-	userRepo     repoInterfaces.UserRepository
-	ledgerSvc    serviceInterfaces.LedgerService
-	auditLogRepo repoInterfaces.AuditLogRepository
+	inquiryRepo     repoInterfaces.EventInquiryRepository
+	reportRepo      repoInterfaces.EventReportRepository
+	supportRepo     repoInterfaces.SupportTicketRepository
+	eventRepo       repoInterfaces.EventRepository
+	coOrgRepo       repoInterfaces.EventCoOrganizerRepository
+	orderRepo       repoInterfaces.OrderRepository
+	ticketRepo      repoInterfaces.TicketRepository
+	userRepo        repoInterfaces.UserRepository
+	ledgerSvc       serviceInterfaces.LedgerService
+	notificationSvc serviceInterfaces.NotificationService
+	auditLogRepo    repoInterfaces.AuditLogRepository
 }
 
 func NewEngagementService(
@@ -39,19 +40,21 @@ func NewEngagementService(
 	ticketRepo repoInterfaces.TicketRepository,
 	userRepo repoInterfaces.UserRepository,
 	ledgerSvc serviceInterfaces.LedgerService,
+	notificationSvc serviceInterfaces.NotificationService,
 	auditLogRepo repoInterfaces.AuditLogRepository,
 ) serviceInterfaces.EngagementService {
 	return &engagementService{
-		inquiryRepo:  inquiryRepo,
-		reportRepo:   reportRepo,
-		supportRepo:  supportRepo,
-		eventRepo:    eventRepo,
-		coOrgRepo:    coOrgRepo,
-		orderRepo:    orderRepo,
-		ticketRepo:   ticketRepo,
-		userRepo:     userRepo,
-		ledgerSvc:    ledgerSvc,
-		auditLogRepo: auditLogRepo,
+		inquiryRepo:     inquiryRepo,
+		reportRepo:      reportRepo,
+		supportRepo:     supportRepo,
+		eventRepo:       eventRepo,
+		coOrgRepo:       coOrgRepo,
+		orderRepo:       orderRepo,
+		ticketRepo:      ticketRepo,
+		userRepo:        userRepo,
+		ledgerSvc:       ledgerSvc,
+		notificationSvc: notificationSvc,
+		auditLogRepo:    auditLogRepo,
 	}
 }
 
@@ -111,6 +114,15 @@ func (s *engagementService) SubmitInquiry(ctx context.Context, userID, eventID u
 	if err := s.inquiryRepo.Create(ctx, inq); err != nil {
 		return nil, err
 	}
+	if s.notificationSvc != nil {
+		_ = s.notificationSvc.Emit(
+			ctx, event.OrganizerID, models.NotificationEventInquiry,
+			"New event inquiry",
+			fmt.Sprintf("%s sent an inquiry about %s.", name, event.Title),
+			"event_inquiry", inq.ID,
+			map[string]interface{}{"event_id": eventID.String(), "inquiry_id": inq.ID.String()},
+		)
+	}
 	return toInquiryResponse(inq), nil
 }
 
@@ -137,15 +149,8 @@ func (s *engagementService) ListEventInquiries(ctx context.Context, actorID, eve
 }
 
 func (s *engagementService) ReportEvent(ctx context.Context, userID, eventID uuid.UUID, req *requests.EventReportRequest) (*responses.EventReportResponse, error) {
-	event, err := s.eventRepo.FindByID(ctx, eventID)
-	if err != nil {
-		return nil, err
-	}
-	if event == nil {
-		return nil, fmt.Errorf("event not found")
-	}
-
 	var ticketPtr *uuid.UUID
+	var ticket *models.Ticket
 	if req.TicketID != nil && strings.TrimSpace(*req.TicketID) != "" {
 		tid, err := uuid.Parse(strings.TrimSpace(*req.TicketID))
 		if err != nil {
@@ -162,11 +167,26 @@ func (s *engagementService) ReportEvent(ctx context.Context, userID, eventID uui
 			if t.UserID != userID {
 				return nil, fmt.Errorf("forbidden")
 			}
-			if t.EventID != eventID {
-				return nil, fmt.Errorf("ticket does not belong to this event")
-			}
+			ticket = t
 		}
 		ticketPtr = &tid
+	}
+
+	event, err := s.eventRepo.FindByID(ctx, eventID)
+	if err != nil {
+		return nil, err
+	}
+	if event == nil {
+		// Allow ticket holders to report a soft-deleted event; flag mismatched event/ticket IDs clearly.
+		if ticket != nil {
+			if ticket.EventID != eventID {
+				return nil, fmt.Errorf("event %s not found; ticket %s belongs to event %s", eventID, ticket.ID, ticket.EventID)
+			}
+		} else {
+			return nil, fmt.Errorf("event not found")
+		}
+	} else if ticket != nil && ticket.EventID != eventID {
+		return nil, fmt.Errorf("ticket does not belong to this event (expected event %s)", ticket.EventID)
 	}
 
 	report := &models.EventReport{
@@ -179,6 +199,19 @@ func (s *engagementService) ReportEvent(ctx context.Context, userID, eventID uui
 	}
 	if err := s.reportRepo.Create(ctx, report); err != nil {
 		return nil, err
+	}
+	if s.notificationSvc != nil {
+		eventTitle := "the event"
+		if event != nil && event.Title != "" {
+			eventTitle = event.Title
+		}
+		_ = s.notificationSvc.Emit(
+			ctx, userID, models.NotificationEventReport,
+			"Event report received",
+			fmt.Sprintf("We received your report for %s. Our team will review it.", eventTitle),
+			"event_report", report.ID,
+			map[string]interface{}{"event_id": eventID.String(), "report_id": report.ID.String()},
+		)
 	}
 	s.audit(ctx, &userID, "EVENT_REPORTED", "event_report", report.ID.String())
 	return toReportResponse(report), nil
@@ -213,6 +246,15 @@ func (s *engagementService) CreateSupportTicket(ctx context.Context, userID uuid
 	}
 	if err := s.supportRepo.Create(ctx, ticket); err != nil {
 		return nil, err
+	}
+	if s.notificationSvc != nil {
+		_ = s.notificationSvc.Emit(
+			ctx, userID, models.NotificationSupportCreated,
+			"Support ticket opened",
+			fmt.Sprintf("Your support request %s has been received.", ticket.Reference),
+			"support_ticket", ticket.ID,
+			map[string]interface{}{"support_ticket_id": ticket.ID.String(), "reference": ticket.Reference},
+		)
 	}
 	s.audit(ctx, &userID, "SUPPORT_TICKET_CREATED", "support_ticket", ticket.ID.String())
 	return toSupportTicketResponse(ticket), nil

@@ -30,14 +30,22 @@ const (
 	NotificationPartnershipMetricAdded NotificationType = "partnership_metric_added"
 
 	// Ticketing notifications
-	NotificationOrderPaid         NotificationType = "order_paid"
-	NotificationTicketTransferred NotificationType = "ticket_transferred"
-	NotificationTicketReceived    NotificationType = "ticket_received"
-	NotificationRefundProcessed   NotificationType = "refund_processed"
+	NotificationOrderPaid              NotificationType = "order_paid"
+	NotificationOrderCancelled         NotificationType = "order_cancelled"
+	NotificationTicketTransferred      NotificationType = "ticket_transferred"
+	NotificationTicketReceived         NotificationType = "ticket_received"
+	NotificationTicketTransferDeclined NotificationType = "ticket_transfer_declined"
+	NotificationRefundRequested        NotificationType = "refund_requested"
+	NotificationRefundProcessed        NotificationType = "refund_processed"
+	NotificationRefundRejected         NotificationType = "refund_rejected"
 
-	// Event notifications
+	// Event & support notifications
 	NotificationEventPublished NotificationType = "event_published"
+	NotificationEventPostponed NotificationType = "event_postponed"
 	NotificationEventCancelled NotificationType = "event_cancelled"
+	NotificationEventInquiry   NotificationType = "event_inquiry"
+	NotificationEventReport    NotificationType = "event_report"
+	NotificationSupportCreated NotificationType = "support_ticket_created"
 )
 
 type Notification struct {

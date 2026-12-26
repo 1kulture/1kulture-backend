@@ -126,6 +126,9 @@ func SetupRouter(
 		auditLogRepo,
 	)
 
+	// Shared notification service (used across events, ticketing, partnerships, support)
+	notificationService := services.NewNotificationService(notificationRepo)
+
 	// Phase 1
 	eventService := services.NewEventService(
 		eventRepo,
@@ -138,6 +141,7 @@ func SetupRouter(
 		currencyRepo,
 		ticketTypeRepo,
 		settingService,
+		notificationService,
 		auditLogRepo,
 	)
 
@@ -159,17 +163,17 @@ func SetupRouter(
 		commissionService,
 		ledgerService,
 		settingService,
+		notificationService,
 		paymentProvider,
 		auditLogRepo,
 		cfg,
 	)
 	ticketService := services.NewTicketService(ticketRepo, eventRepo, coOrgRepo)
-	refundService := services.NewRefundService(refundRepo, orderRepo, ticketRepo, eventRepo, coOrgRepo, ledgerService, paymentProvider, auditLogRepo)
-	ticketTransferService := services.NewTicketTransferService(ticketTransferRepo, ticketRepo, userRepo, settingService, auditLogRepo)
+	refundService := services.NewRefundService(refundRepo, orderRepo, ticketRepo, eventRepo, coOrgRepo, ledgerService, notificationService, paymentProvider, auditLogRepo)
+	ticketTransferService := services.NewTicketTransferService(ticketTransferRepo, ticketRepo, userRepo, settingService, notificationService, auditLogRepo)
 	checkInService := services.NewCheckInService(checkInRepo, ticketRepo, eventRepo, coOrgRepo, staffRepo, auditLogRepo)
 
 	// Phase 2A — Brand Partnerships
-	notificationService := services.NewNotificationService(notificationRepo)
 	brandProfileService := services.NewBrandProfileService(
 		brandProfileRepo,
 		roleRepo,
@@ -229,6 +233,7 @@ func SetupRouter(
 		ticketRepo,
 		userRepo,
 		ledgerService,
+		notificationService,
 		auditLogRepo,
 	)
 	walletService := services.NewWalletService(

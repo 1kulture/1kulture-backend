@@ -19,14 +19,15 @@ import (
 )
 
 type refundService struct {
-	refundRepo   repoInterfaces.RefundRepository
-	orderRepo    repoInterfaces.OrderRepository
-	ticketRepo   repoInterfaces.TicketRepository
-	eventRepo    repoInterfaces.EventRepository
-	coOrgRepo    repoInterfaces.EventCoOrganizerRepository
-	ledgerSvc    serviceInterfaces.LedgerService
-	provider     payments.PaymentProvider
-	auditLogRepo repoInterfaces.AuditLogRepository
+	refundRepo      repoInterfaces.RefundRepository
+	orderRepo       repoInterfaces.OrderRepository
+	ticketRepo      repoInterfaces.TicketRepository
+	eventRepo       repoInterfaces.EventRepository
+	coOrgRepo       repoInterfaces.EventCoOrganizerRepository
+	ledgerSvc       serviceInterfaces.LedgerService
+	notificationSvc serviceInterfaces.NotificationService
+	provider        payments.PaymentProvider
+	auditLogRepo    repoInterfaces.AuditLogRepository
 }
 
 func NewRefundService(
@@ -36,18 +37,20 @@ func NewRefundService(
 	eventRepo repoInterfaces.EventRepository,
 	coOrgRepo repoInterfaces.EventCoOrganizerRepository,
 	ledgerSvc serviceInterfaces.LedgerService,
+	notificationSvc serviceInterfaces.NotificationService,
 	provider payments.PaymentProvider,
 	auditLogRepo repoInterfaces.AuditLogRepository,
 ) serviceInterfaces.RefundService {
 	return &refundService{
-		refundRepo:   refundRepo,
-		orderRepo:    orderRepo,
-		ticketRepo:   ticketRepo,
-		eventRepo:    eventRepo,
-		coOrgRepo:    coOrgRepo,
-		ledgerSvc:    ledgerSvc,
-		provider:     provider,
-		auditLogRepo: auditLogRepo,
+		refundRepo:      refundRepo,
+		orderRepo:       orderRepo,
+		ticketRepo:      ticketRepo,
+		eventRepo:       eventRepo,
+		coOrgRepo:       coOrgRepo,
+		ledgerSvc:       ledgerSvc,
+		notificationSvc: notificationSvc,
+		provider:        provider,
+		auditLogRepo:    auditLogRepo,
 	}
 }
 
@@ -184,6 +187,16 @@ func (s *refundService) RequestRefund(ctx context.Context, actorID, orderID uuid
 		return nil, err
 	}
 
+	if s.notificationSvc != nil {
+		_ = s.notificationSvc.Emit(
+			ctx, event.OrganizerID, models.NotificationRefundRequested,
+			"New refund request",
+			fmt.Sprintf("A refund was requested for order %s (%s).", order.Reference, event.Title),
+			"refund", refund.ID,
+			map[string]interface{}{"refund_id": refund.ID.String(), "order_id": order.ID.String(), "event_id": event.ID.String()},
+		)
+	}
+
 	s.audit(ctx, &actorID, "REFUND_REQUESTED", refund.ID.String())
 	return toRefundResponse(refund), nil
 }
@@ -233,6 +246,15 @@ func (s *refundService) DecideRefund(ctx context.Context, actorID, refundID uuid
 		refund.Status = models.RefundStatusRejected
 		if err := s.refundRepo.Update(ctx, refund); err != nil {
 			return nil, err
+		}
+		if s.notificationSvc != nil {
+			_ = s.notificationSvc.Emit(
+				ctx, refund.UserID, models.NotificationRefundRejected,
+				"Refund request declined",
+				fmt.Sprintf("Your refund request for order %s (%s) was declined.", order.Reference, event.Title),
+				"refund", refund.ID,
+				map[string]interface{}{"refund_id": refund.ID.String(), "order_id": order.ID.String(), "event_id": event.ID.String()},
+			)
 		}
 		s.audit(ctx, &actorID, "REFUND_REJECTED", refund.ID.String())
 		return toRefundResponse(refund), nil
@@ -308,6 +330,16 @@ func (s *refundService) DecideRefund(ctx context.Context, actorID, refundID uuid
 	}
 	if err := s.orderRepo.Update(ctx, order); err != nil {
 		logger.Error("Failed to update order after refund: ", err)
+	}
+
+	if s.notificationSvc != nil {
+		_ = s.notificationSvc.Emit(
+			ctx, refund.UserID, models.NotificationRefundProcessed,
+			"Refund processed",
+			fmt.Sprintf("Your refund for order %s (%s) has been processed.", order.Reference, event.Title),
+			"refund", refund.ID,
+			map[string]interface{}{"refund_id": refund.ID.String(), "order_id": order.ID.String(), "event_id": event.ID.String(), "amount_minor": refund.AmountMinor, "currency": refund.Currency},
+		)
 	}
 
 	s.audit(ctx, &actorID, "REFUND_PROCESSED", refund.ID.String())

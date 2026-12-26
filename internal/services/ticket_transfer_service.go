@@ -18,11 +18,12 @@ import (
 )
 
 type ticketTransferService struct {
-	transferRepo repoInterfaces.TicketTransferRepository
-	ticketRepo   repoInterfaces.TicketRepository
-	userRepo     repoInterfaces.UserRepository
-	settingSvc   serviceInterfaces.SettingService
-	auditLogRepo repoInterfaces.AuditLogRepository
+	transferRepo    repoInterfaces.TicketTransferRepository
+	ticketRepo      repoInterfaces.TicketRepository
+	userRepo        repoInterfaces.UserRepository
+	settingSvc      serviceInterfaces.SettingService
+	notificationSvc serviceInterfaces.NotificationService
+	auditLogRepo    repoInterfaces.AuditLogRepository
 }
 
 func NewTicketTransferService(
@@ -30,14 +31,16 @@ func NewTicketTransferService(
 	ticketRepo repoInterfaces.TicketRepository,
 	userRepo repoInterfaces.UserRepository,
 	settingSvc serviceInterfaces.SettingService,
+	notificationSvc serviceInterfaces.NotificationService,
 	auditLogRepo repoInterfaces.AuditLogRepository,
 ) serviceInterfaces.TicketTransferService {
 	return &ticketTransferService{
-		transferRepo: transferRepo,
-		ticketRepo:   ticketRepo,
-		userRepo:     userRepo,
-		settingSvc:   settingSvc,
-		auditLogRepo: auditLogRepo,
+		transferRepo:    transferRepo,
+		ticketRepo:      ticketRepo,
+		userRepo:        userRepo,
+		settingSvc:      settingSvc,
+		notificationSvc: notificationSvc,
+		auditLogRepo:    auditLogRepo,
 	}
 }
 
@@ -101,6 +104,16 @@ func (s *ticketTransferService) InitiateTransfer(ctx context.Context, actorID, t
 		return nil, err
 	}
 
+	if s.notificationSvc != nil && toUserID != nil {
+		_ = s.notificationSvc.Emit(
+			ctx, *toUserID, models.NotificationTicketReceived,
+			"Ticket transfer received",
+			"Someone sent you a ticket transfer invitation. Open Transfers to accept or decline.",
+			"ticket_transfer", transfer.ID,
+			map[string]interface{}{"transfer_id": transfer.ID.String(), "ticket_id": ticketID.String()},
+		)
+	}
+
 	s.audit(ctx, &actorID, "TICKET_TRANSFER_INITIATED", transfer.ID.String())
 	return toTransferResponse(transfer), nil
 }
@@ -157,6 +170,22 @@ func (s *ticketTransferService) AcceptTransfer(ctx context.Context, actorID uuid
 		return nil, err
 	}
 
+	if s.notificationSvc != nil {
+		meta := map[string]interface{}{"transfer_id": transfer.ID.String(), "ticket_id": ticket.ID.String(), "event_id": ticket.EventID.String()}
+		_ = s.notificationSvc.Emit(
+			ctx, transfer.FromUserID, models.NotificationTicketTransferred,
+			"Ticket transfer accepted",
+			fmt.Sprintf("Your transfer of ticket %s was accepted.", ticket.Code),
+			"ticket_transfer", transfer.ID, meta,
+		)
+		_ = s.notificationSvc.Emit(
+			ctx, actorID, models.NotificationTicketReceived,
+			"Ticket added to your account",
+			fmt.Sprintf("Ticket %s is now in your Tickets wallet.", ticket.Code),
+			"ticket", ticket.ID, meta,
+		)
+	}
+
 	s.audit(ctx, &actorID, "TICKET_TRANSFER_ACCEPTED", transfer.ID.String())
 	return toTicketResponse(ticket), nil
 }
@@ -186,6 +215,16 @@ func (s *ticketTransferService) DeclineTransfer(ctx context.Context, actorID uui
 	transfer.DeclinedAt = &now
 	if err := s.transferRepo.Update(ctx, transfer); err != nil {
 		return nil, err
+	}
+
+	if s.notificationSvc != nil {
+		_ = s.notificationSvc.Emit(
+			ctx, transfer.FromUserID, models.NotificationTicketTransferDeclined,
+			"Ticket transfer declined",
+			"Your ticket transfer was declined; the ticket remains active in your account.",
+			"ticket_transfer", transfer.ID,
+			map[string]interface{}{"transfer_id": transfer.ID.String(), "ticket_id": transfer.TicketID.String()},
+		)
 	}
 
 	s.audit(ctx, &actorID, "TICKET_TRANSFER_DECLINED", transfer.ID.String())

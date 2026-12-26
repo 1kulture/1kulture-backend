@@ -29,6 +29,7 @@ type eventService struct {
 	currencyRepo    interfaces.CurrencyRepository
 	ttRepo          interfaces.TicketTypeRepository
 	settingService  serviceInterfaces.SettingService
+	notificationSvc serviceInterfaces.NotificationService
 	auditLogRepo    interfaces.AuditLogRepository
 }
 
@@ -43,6 +44,7 @@ func NewEventService(
 	currencyRepo interfaces.CurrencyRepository,
 	ttRepo interfaces.TicketTypeRepository,
 	settingService serviceInterfaces.SettingService,
+	notificationSvc serviceInterfaces.NotificationService,
 	auditLogRepo interfaces.AuditLogRepository,
 ) serviceInterfaces.EventService {
 	return &eventService{
@@ -56,6 +58,7 @@ func NewEventService(
 		currencyRepo:    currencyRepo,
 		ttRepo:          ttRepo,
 		settingService:  settingService,
+		notificationSvc: notificationSvc,
 		auditLogRepo:    auditLogRepo,
 	}
 }
@@ -514,6 +517,15 @@ func (s *eventService) Publish(ctx context.Context, actorID, eventID uuid.UUID) 
 		return nil, err
 	}
 	s.audit(ctx, &actorID, "EVENT_PUBLISHED", eventID.String())
+	if s.notificationSvc != nil {
+		_ = s.notificationSvc.Emit(
+			ctx, event.OrganizerID, models.NotificationEventPublished,
+			"Event published",
+			fmt.Sprintf("Your event '%s' is now live.", event.Title),
+			"event", event.ID,
+			map[string]interface{}{"event_id": event.ID.String(), "slug": event.Slug},
+		)
+	}
 	full, _ := s.eventRepo.FindWithRelations(ctx, eventID)
 	if full == nil {
 		full = event
@@ -563,6 +575,15 @@ func (s *eventService) Cancel(ctx context.Context, actorID, eventID uuid.UUID, r
 		return nil, err
 	}
 	s.audit(ctx, &actorID, "EVENT_CANCELLED", eventID.String())
+	if s.notificationSvc != nil {
+		_ = s.notificationSvc.Emit(
+			ctx, event.OrganizerID, models.NotificationEventCancelled,
+			"Event cancelled",
+			fmt.Sprintf("Your event '%s' has been cancelled.", event.Title),
+			"event", event.ID,
+			map[string]interface{}{"event_id": event.ID.String(), "reason": req.Reason},
+		)
+	}
 	full, _ := s.eventRepo.FindWithRelations(ctx, eventID)
 	if full == nil {
 		full = event
@@ -592,6 +613,15 @@ func (s *eventService) Postpone(ctx context.Context, actorID, eventID uuid.UUID,
 		return nil, err
 	}
 	s.audit(ctx, &actorID, "EVENT_POSTPONED", eventID.String())
+	if s.notificationSvc != nil {
+		_ = s.notificationSvc.Emit(
+			ctx, event.OrganizerID, models.NotificationEventPostponed,
+			"Event postponed",
+			fmt.Sprintf("Your event '%s' has been rescheduled.", event.Title),
+			"event", event.ID,
+			map[string]interface{}{"event_id": event.ID.String(), "new_start_at": req.NewStartAt, "new_end_at": req.NewEndAt},
+		)
+	}
 	full, _ := s.eventRepo.FindWithRelations(ctx, eventID)
 	if full == nil {
 		full = event

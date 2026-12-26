@@ -34,11 +34,12 @@ type orderService struct {
 	txnRepo        repoInterfaces.PaymentTransactionRepository
 	commissionSvc  serviceInterfaces.CommissionService
 	ledgerSvc      serviceInterfaces.LedgerService
-	settingSvc     serviceInterfaces.SettingService
-	provider       payments.PaymentProvider
-	auditLogRepo   repoInterfaces.AuditLogRepository
-	cfg            *config.Config
-	orderLocks     sync.Map
+	settingSvc      serviceInterfaces.SettingService
+	notificationSvc serviceInterfaces.NotificationService
+	provider        payments.PaymentProvider
+	auditLogRepo    repoInterfaces.AuditLogRepository
+	cfg             *config.Config
+	orderLocks      sync.Map
 }
 
 func (s *orderService) lockOrder(orderID uuid.UUID) func() {
@@ -62,27 +63,29 @@ func NewOrderService(
 	commissionSvc serviceInterfaces.CommissionService,
 	ledgerSvc serviceInterfaces.LedgerService,
 	settingSvc serviceInterfaces.SettingService,
+	notificationSvc serviceInterfaces.NotificationService,
 	provider payments.PaymentProvider,
 	auditLogRepo repoInterfaces.AuditLogRepository,
 	cfg *config.Config,
 ) serviceInterfaces.OrderService {
 	return &orderService{
-		orderRepo:      orderRepo,
-		orderItemRepo:  orderItemRepo,
-		ticketRepo:     ticketRepo,
-		ttRepo:         ttRepo,
-		eventRepo:      eventRepo,
-		coOrgRepo:      coOrgRepo,
-		userRepo:       userRepo,
-		promoRepo:      promoRepo,
-		redemptionRepo: redemptionRepo,
-		txnRepo:        txnRepo,
-		commissionSvc:  commissionSvc,
-		ledgerSvc:      ledgerSvc,
-		settingSvc:     settingSvc,
-		provider:       provider,
-		auditLogRepo:   auditLogRepo,
-		cfg:            cfg,
+		orderRepo:       orderRepo,
+		orderItemRepo:   orderItemRepo,
+		ticketRepo:      ticketRepo,
+		ttRepo:          ttRepo,
+		eventRepo:       eventRepo,
+		coOrgRepo:       coOrgRepo,
+		userRepo:        userRepo,
+		promoRepo:       promoRepo,
+		redemptionRepo:  redemptionRepo,
+		txnRepo:         txnRepo,
+		commissionSvc:   commissionSvc,
+		ledgerSvc:       ledgerSvc,
+		settingSvc:      settingSvc,
+		notificationSvc: notificationSvc,
+		provider:        provider,
+		auditLogRepo:    auditLogRepo,
+		cfg:             cfg,
 	}
 }
 
@@ -384,6 +387,8 @@ func (s *orderService) CreateOrder(ctx context.Context, userID uuid.UUID, req *r
 		if err := s.commitAndIssueTickets(ctx, order); err != nil {
 			return nil, err
 		}
+		order.Event = *event
+		s.notifyOrderConfirmed(ctx, order, orderItems)
 	}
 
 	s.audit(ctx, &userID, "ORDER_CREATED", order.ID.String())
@@ -431,6 +436,10 @@ func (s *orderService) InitializePayment(ctx context.Context, userID, orderID uu
 		if err := s.commitAndIssueTickets(ctx, order); err != nil {
 			return nil, err
 		}
+		if ev, err := s.eventRepo.FindByID(ctx, order.EventID); err == nil && ev != nil {
+			order.Event = *ev
+		}
+		s.notifyOrderConfirmed(ctx, order, order.Items)
 		return &responses.InitializePaymentResponse{
 			OrderID:   order.ID,
 			Reference: order.Reference,
@@ -626,6 +635,12 @@ func (s *orderService) CancelOrder(ctx context.Context, actorID, orderID uuid.UU
 	if err := s.orderRepo.Update(ctx, order); err != nil {
 		return nil, err
 	}
+	s.notify(ctx, order.UserID, models.NotificationOrderCancelled,
+		"Order cancelled",
+		fmt.Sprintf("Your unpaid order %s has been cancelled.", order.Reference),
+		"order", order.ID,
+		map[string]interface{}{"order_id": order.ID.String(), "event_id": order.EventID.String(), "reference": order.Reference},
+	)
 	s.audit(ctx, &actorID, "ORDER_CANCELLED", order.ID.String())
 	return s.toOrderResponse(order), nil
 }
@@ -760,8 +775,55 @@ func (s *orderService) fulfillPaidOrder(ctx context.Context, order *models.Order
 	}
 
 	s.markTransaction(ctx, order.ID, verify, models.PaymentTxnSuccess, "")
+	s.notifyOrderConfirmed(ctx, order, full.Items)
 	s.audit(ctx, &order.UserID, "ORDER_PAID", order.ID.String())
 	return nil
+}
+
+func (s *orderService) notify(ctx context.Context, userID uuid.UUID, notifType models.NotificationType, title, body, refType string, refID uuid.UUID, data map[string]interface{}) {
+	if s.notificationSvc == nil || userID == uuid.Nil {
+		return
+	}
+	if err := s.notificationSvc.Emit(ctx, userID, notifType, title, body, refType, refID, data); err != nil {
+		logger.Error("Failed to emit order notification: ", err)
+	}
+}
+
+func (s *orderService) notifyOrderConfirmed(ctx context.Context, order *models.Order, items []models.OrderItem) {
+	if s.notificationSvc == nil || order == nil {
+		return
+	}
+	qty := 0
+	for _, it := range items {
+		qty += it.Quantity
+	}
+	if qty == 0 && len(order.Tickets) > 0 {
+		qty = len(order.Tickets)
+	}
+	eventTitle := "your event"
+	if order.Event.Title != "" {
+		eventTitle = order.Event.Title
+	}
+	meta := map[string]interface{}{
+		"order_id":     order.ID.String(),
+		"event_id":     order.EventID.String(),
+		"reference":    order.Reference,
+		"ticket_count": qty,
+	}
+	body := fmt.Sprintf("Your %d ticket(s) for %s (ref %s) are ready.", qty, eventTitle, order.Reference)
+	if qty <= 0 {
+		body = fmt.Sprintf("Your order %s for %s is confirmed.", order.Reference, eventTitle)
+	}
+	s.notify(ctx, order.UserID, models.NotificationOrderPaid, "Tickets confirmed!", body, "order", order.ID, meta)
+
+	if order.Event.OrganizerID != uuid.Nil && order.Event.OrganizerID != order.UserID {
+		buyerName := extractBillingStr(order.BillingInfo, "name")
+		if buyerName == "" {
+			buyerName = "A guest"
+		}
+		hostBody := fmt.Sprintf("%s ordered %d ticket(s) for %s (ref %s).", buyerName, qty, eventTitle, order.Reference)
+		s.notify(ctx, order.Event.OrganizerID, models.NotificationOrderPaid, "New ticket order", hostBody, "order", order.ID, meta)
+	}
 }
 
 func (s *orderService) commitAndIssueTickets(ctx context.Context, full *models.Order) error {
